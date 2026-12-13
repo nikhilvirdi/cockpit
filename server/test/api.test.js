@@ -215,6 +215,7 @@ async function runTests() {
       { from: 'src/util.ts', to: 'src/index.ts' }
     ]);
     assert.ok(validData.edges.every(edge => edge.kind === 'import' && edge.evidence.length === 1));
+    assert.ok(validData.edges.every(edge => ['resolved', 'heuristic'].includes(edge.resolution)));
     assert.equal(validData.sourceExcerpts[sourceRangeKey(validData.edges[0].evidence[0])], "import { util } from '@util';");
     assert.deepStrictEqual(validData.analysis, { cycles: [['src/index.ts', 'src/util.ts']] });
     assert.ok(validData.symbolUsage.some(usage =>
@@ -307,10 +308,10 @@ async function runTests() {
             assert.equal(coverage.filesDiscovered, coverage.filesAnalyzed + coverage.skippedGroups.reduce((sum, group) => sum + group.count, 0));
             assert.equal(coverage.status, coverage.skippedGroups.every(group => group.reason === 'excluded') ? 'complete' : 'partial');
           }
-          assert.ok(graph.edges.some(edge => edge.from === 'go/main.go' && edge.kind === 'import'));
+          assert.ok(graph.edges.some(edge => edge.from === 'go/main.go' && edge.kind === 'package' && edge.resolution === 'resolved'));
           const java = graph.edges.find(edge => edge.from === 'java/src/app/Runner.java' && edge.kind === 'import');
           assert.ok(java?.additionalEvidence?.reference?.length);
-          assert.ok(graph.edges.some(edge => edge.from === 'python/pkg/main.py' && edge.kind === 'import'));
+          assert.ok(graph.edges.some(edge => edge.from === 'python/pkg/main.py' && edge.kind === 'import' && edge.resolution === 'heuristic'));
           assert.ok(graph.edges.some(edge => edge.from === 'native/run.c' && edge.kind === 'include'));
           const byId = new Map(graph.functionGraph.nodes.map(node => [node.id, node]));
           const calls = (name, file) => graph.functionGraph.edges.filter(edge =>
@@ -322,7 +323,8 @@ async function runTests() {
           assert.equal(new Set(overloads.map(edge => edge.callee)).size, 2);
           assert.ok(overloads.every(edge => edge.sites[0].signature));
           assert.equal(calls('leaf', 'native/run.c')[0].sites.length, 2);
-          assert.ok(calls('Constructed', 'native/main.cpp').some(edge => edge.kind === 'construct'));
+          assert.ok(calls('Constructed', 'native/main.cpp').some(edge => edge.kind === 'call' && edge.invocation === 'construct'
+            && edge.resolution === 'resolved' && edge.evidence.length));
           assert.ok(calls('qualified', 'native/main.cpp').length);
           assert.ok(calls('fn', 'native/main.cpp').some(edge => edge.sites[0].signature));
           assert.ok(calls('static', 'python/pkg/main.py').some(edge => byId.get(edge.caller)?.name === 'member'));

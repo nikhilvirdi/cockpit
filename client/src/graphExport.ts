@@ -90,7 +90,8 @@ export function serializeSvg(cy: Core, options: Pick<ExportOptions, 'theme' | 'b
     const color = isCycle ? red : langColor;
     const opacity = (!isDark || isCycle || isActive || isDep || isDept) ? 1 : 0.62;
     const strokeWidth = isActive ? 2.8 : (isDep || isDept) ? 2.2 : 1.5;
-    const strokeDash = isCycle || isType ? 'stroke-dasharray="5,4"' : '';
+    const strokeDash = edge.hasClass('heuristic-edge') ? 'stroke-dasharray="2,4"'
+      : isCycle || isType ? 'stroke-dasharray="5,4"' : '';
 
     let src: { x: number; y: number } | undefined;
     let tgt: { x: number; y: number } | undefined;

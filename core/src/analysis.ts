@@ -85,10 +85,10 @@ export function analyzeDependencyGraph(
   const rootDir = path.resolve(options?.rootDir ?? context?.rootDir ?? process.cwd());
   const nodes = graph.nodes.map(node => ({ ...node, path: path.resolve(rootDir, node.path) }));
   const { edges } = graph;
-  const { project, diagnostics, fileConfigs } = context?.rootDir === rootDir
+  const { project, diagnostics, fileConfigs, usedFallback } = context?.rootDir === rootDir
     ? context : createAnalysisProject(rootDir, nodes.map(node => node.path));
   const compiler = project.getProgram().compilerObject;
-  const functionGraph = buildFunctionGraph(project, nodes, rootDir, diagnostics);
+  const functionGraph = buildFunctionGraph(project, nodes, rootDir, diagnostics, usedFallback);
   const coverage = (['javascript', 'typescript'] as const).flatMap(language => {
     const files = nodes.filter(node => languageOf(node.id) === language);
     const excluded = (context?.excludedFiles ?? []).filter(file => languageOf(file) === language);

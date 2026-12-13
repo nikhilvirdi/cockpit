@@ -56,9 +56,9 @@ edge(iife.qualifiedName, 'leaf', 'lib/service.ts');
 assert.ok(calls.moduleCalls.some(site => byId.get(site.callee)?.qualifiedName === 'leaf'));
 assert.ok(!calls.edges.some(item => ['unused', 'callback', 'referenced'].includes(byId.get(item.callee)!.name)));
 
-assert.equal(edge('Child.constructor', 'Base.constructor').kind, 'construct');
+assert.equal(edge('Child.constructor', 'Base.constructor').invocation, 'construct');
 assert.equal(edge('runClasses', 'Child.constructor').sites.length, 2);
-assert.equal(edge('runClasses', 'Base.constructor').kind, 'construct');
+assert.equal(edge('runClasses', 'Base.constructor').invocation, 'construct');
 edge('runClasses', 'Base.shared');
 edge('runClasses', 'Child.own');
 edge('runClasses', 'Child.field');
@@ -78,7 +78,7 @@ edge('runCjs', 'exports.work', 'lib/common.cjs');
 edge('exports.work', 'leaf', 'lib/common.cjs');
 edge('runCjs', 'direct', 'lib/common.cjs');
 edge('direct', 'leaf', 'lib/common.cjs');
-assert.equal(edge('constructLegacy', 'Legacy').kind, 'construct');
+assert.equal(edge('constructLegacy', 'Legacy').invocation, 'construct');
 assert.ok(!outgoing('builtin').length);
 assert.ok(!calls.unresolved.some(site => site.caller === caller('builtin')?.id));
 

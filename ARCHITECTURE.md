@@ -204,13 +204,25 @@ All ranges use one documented internal indexing convention. Language analyzers a
 
 #### Unresolved and Ambiguous Relationships
 
-Only resolved file targets and statically bound callable targets produce ordinary dependency edges. Ambiguous or unresolved call sites go into `unresolved` and can show up in the selected file's inspector with a reason attached. If a compiler gives a declared virtual or interface method but not a unique runtime implementation, that distinction stays explicit rather than presenting the declaration as the guaranteed executed implementation.
+Accepted file targets and callable targets produce graph edges. Ambiguous or unresolved call sites go into `unresolved`. An analyzer can identify the declaration of a virtual or interface method while leaving the invoked implementation unknown.
 
 A function-call edge never gets inferred from matching names, an import list, a type annotation, a method reference, a function passed as a callback, or textual substring matching. A constructor invocation can count as a call if its target resolves. Dynamic imports and indirect dispatch only get recorded to the extent the analyzers can support a defensible target.
 
 #### Deduplication and Provenance
 
 Multiple occurrences between the same caller and callee can collapse into one visible edge, but every call site stays in that edge's evidence collection. Indexer identity and diagnostics stay around internally for troubleshooting. Duplicate source occurrences get merged using normalized file, range, symbol, and relationship kind, never display names.
+
+Each edge carries `kind` (`import`, `include`, `package`, or `call`), `resolution`, and UTF-16 `evidence` ranges. `invocation` preserves the distinction between an ordinary call and construction. Java file links supported by references use the `import` family with a `reference` evidence category. Existing secondary evidence categories and selected overload ranges remain inspectable. An edge is `resolved` if at least one site independently establishes its target. An edge supported only by inference is `heuristic` and appears dotted. A cycle still uses the same dependency edges as before.
+
+| Analyzer | Resolved | Heuristic |
+|---|---|---|
+| JS and TS | The TypeScript compiler independently agrees with the existing import target. For calls, the compiler-selected signature agrees with the implementation found by binding and write checks. | The workspace path resolver supplies an import the compiler cannot confirm. Calls with signature or binding uncertainty are heuristic, including cross-file calls when the compiler host used a workspace resolution fallback. |
+| Python | | Jedi-inferred project imports and callable targets. The adapter validates their source locations, but Python can change imports or bindings at runtime. |
+| Go | `go/packages` identifies the workspace package. `go/types` identifies a direct function or concrete method declaration. | |
+| Java | Explicit imports bind to a package-qualified project type or to the owner type of a static import. | JavaSymbolSolver type and member references, plus its selected call targets and overloads. The adapter checks for duplicates and virtual dispatch, but the workspace solver can have less context than the real build. |
+| C and C++ | Clang preprocessor callbacks identify the included file. Clang ASTs bind direct calls and overloads to a unique definition under the active compilation settings. | |
+
+Clang evidence is conditional on the active settings, including compiler defaults when no matching compilation database exists. Coverage flags that configuration gap. `unresolved` covers unknown imports and unknown or ambiguous calls. These remain in `dependencyIssues` and `functionGraph.unresolved` with their source ranges and do not contribute graph edges or counts. Module initialization calls remain source evidence without a synthetic caller.
 
 The core produces consistently ordered nodes, edges, evidence, and diagnostics for identical inputs. That gives reproducible tests, stable UI selection, and room to change the contract later without needing a database.
 

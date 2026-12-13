@@ -215,7 +215,8 @@ test('native analyzers preserve evidence across source layouts and compile conte
     const call = (from, to) => graph.functionGraph.edges.find(edge =>
       byId.get(edge.caller)?.name === from && byId.get(edge.callee)?.name === to);
     assert.ok(call('use', 'size'));
-    assert.equal(call('use', 'Tool').kind, 'construct');
+    assert.equal(call('use', 'Tool').invocation, 'construct');
+    assert.equal(call('use', 'Tool').resolution, 'heuristic');
     assert.match(call('use', 'inherited').sites[0].target.file, /\/Base\.java$/);
     assert.equal(call('dispatch', 'run'), undefined);
     assert.ok(graph.functionGraph.unresolved.some(item => item.status === 'ambiguous' && item.reason.includes('virtual dispatch')));

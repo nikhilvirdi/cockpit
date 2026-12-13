@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readGraph } from '../src/graphData.ts';
 import { filterFileList } from '../src/folderScanner.ts';
-import { edgeKey, indexGraphs, location, NODE_LIMIT, projectGraph } from '../src/graphView.ts';
+import { edgeKey, indexGraphs, location, NODE_LIMIT, projectGraph, resolutionCounts } from '../src/graphView.ts';
 
 const selected = ['demo/build/debug/compile_commands.json', 'demo/build/generated.cpp', 'demo/node_modules/build/compile_commands.json', 'demo/src/main.cpp']
   .map(webkitRelativePath => ({ webkitRelativePath, name: webkitRelativePath.split('/').at(-1) })) as unknown as FileList;
@@ -60,6 +60,8 @@ assert.ok(first.canExpand);
 assert.ok(projectGraph(indexed.functions, ['A'], 2).nodes.some(node => node.id === 'C'));
 assert.ok(!indexed.functions.byEdge.has('bad'));
 assert.deepEqual(indexed.unresolvedByCaller.get('A')?.[0].candidates, ['C']);
+assert.equal(indexed.unresolvedByCaller.get('A')?.[0].resolution, 'unresolved');
+assert.equal(resolutionCounts([{ resolution: 'resolved' }, ...first.edges]), '1 resolved · 3 heuristic');
 assert.equal(location(range), 'a.ts:1:4–1:16');
 assert.equal(location(), 'Location unavailable');
 assert.throws(() => readGraph({ nodes: false, edges: [] }), /invalid dependency graph/);

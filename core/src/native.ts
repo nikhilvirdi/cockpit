@@ -171,9 +171,11 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
     if (target === at.file) continue;
     relationshipModes.add(nodes.get(at.file)?.language);
     const key = JSON.stringify([at.file, target]);
+    const resolution = language === 'python' || language === 'java' && kind === 'reference' ? 'heuristic' : 'resolved';
     let edge = edges.get(key);
     if (!edge) {
-      edge = { from: at.file, to: target, kind, evidence: [] };
+      edge = { from: at.file, to: target, kind: relation === 'package' ? 'package' : kind === 'reference' ? 'import' : kind,
+        ...(kind === 'reference' && { evidenceKind: kind }), resolution, evidence: [] };
       edges.set(key, edge);
     }
     for (const context of (Array.isArray(configuration) ? configuration.slice(0, 16) : [configuration])) {
@@ -185,7 +187,8 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
     if (sites.has(unique)) continue;
     sites.add(unique);
     edgeSites.set(key, sites);
-    if (edge.kind === kind) edge.evidence!.push(at);
+    if (resolution === 'resolved') edge.resolution = resolution;
+    if ((edge.evidenceKind ?? (edge.kind === 'package' ? 'import' : edge.kind)) === kind) edge.evidence.push(at);
     else ((edge.additionalEvidence ??= {})[kind] ??= []).push(at);
   }
   const callEdges = new Map<string, FunctionGraph['edges'][number]>();
@@ -212,7 +215,7 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
     const key = JSON.stringify([declarationKey(at), kind, specifier]);
     if (issueSites.has(key)) continue;
     issueSites.add(key);
-    result.dependencyIssues.push({ at, kind, specifier, reason: cleanDiagnostic(reason) });
+    result.dependencyIssues.push({ at, kind, resolution: 'unresolved', evidence: [at], specifier, reason: cleanDiagnostic(reason) });
   }
   const seenSites = new Set<string>();
   for (const row of input.calls) {
@@ -242,15 +245,18 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
     seenSites.add(siteKey);
     if (target) {
       relationshipModes.add(nodes.get(at.file)?.language);
+      const resolution = language === 'python' || language === 'java' ? 'heuristic' : 'resolved';
       const site = { at, target: target.declaration, ...(signature && { signature }) };
-      if (!caller) result.functions.moduleCalls.push({ ...site, callee: target.id, kind });
+      if (!caller) result.functions.moduleCalls.push({ ...site, callee: target.id, kind, resolution });
       else {
-        const edge = callEdges.get(key) ?? { id: key, caller: caller.id, callee: target.id, kind, sites: [] };
+        const edge: FunctionGraph['edges'][number] = callEdges.get(key) ?? { id: key, caller: caller.id, callee: target.id,
+          kind: 'call', invocation: kind, resolution, evidence: [], sites: [] };
         edge.sites.push(site);
         callEdges.set(key, edge);
       }
     } else if (typeof reason === 'string') {
-      result.functions.unresolved.push({ at, caller: caller?.id, status: possible || classification === 'ambiguous' ? 'ambiguous' : 'unresolved',
+      result.functions.unresolved.push({ at, kind: 'call', resolution: 'unresolved', evidence: [at], caller: caller?.id,
+        status: possible || classification === 'ambiguous' ? 'ambiguous' : 'unresolved',
         reason: cleanDiagnostic(reason), ...(possible && { candidates: [possible.id] }) });
     }
   }
@@ -261,8 +267,11 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
     edge.configurations?.sort();
     for (const sites of Object.values(edge.additionalEvidence ?? {})) sites.sort(compare);
   }
-  for (const edge of callEdges.values()) edge.sites.sort((a, b) => compare(a.at, b.at)
-    || (a.signature && b.signature ? compare(a.signature, b.signature) : Number(!!a.signature) - Number(!!b.signature)));
+  for (const edge of callEdges.values()) {
+    edge.sites.sort((a, b) => compare(a.at, b.at)
+      || (a.signature && b.signature ? compare(a.signature, b.signature) : Number(!!a.signature) - Number(!!b.signature)));
+    edge.evidence = edge.sites.map(site => site.at);
+  }
   result.nodes = [...nodes.values()];
   result.edges = [...edges.values()];
   result.functions.nodes = [...declarations.values()];

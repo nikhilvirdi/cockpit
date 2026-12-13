@@ -16,6 +16,7 @@ export async function testNative() {
     const output = { bytes: Buffer.from(JSON.stringify({ version: 1, tool: 'jedi 0.19.2',
       files: [['source.py', 'python']], callables: [[leaf, 'leaf', 'function'], [caller, 'call', 'function']],
       calls: [[site, caller, leaf, 'call'], [site, caller, leaf, 'call'],
+        [['source.py', 1, 17, 1, 20], caller, null, 'call', 'Unknown target'],
         [['../escape.py', 0, 0, 0, 1], null, leaf, 'call'], [site, caller, ['source.py', 0, 0, 0, 1], 'call']] })),
     sourceHashes: new Map([['source.py', createHash('sha256').update(content).digest('hex')]]) };
     const options = { analyzeNative: async () => output };
@@ -24,6 +25,10 @@ export async function testNative() {
     assert.equal(graph.functionGraph.edges.length, 1);
     assert.equal(graph.functionGraph.edges[0].sites.length, 1);
     assert.equal(graph.functionGraph.edges[0].sites[0].at.startColumn, 28);
+    assert.equal(graph.functionGraph.edges[0].resolution, 'heuristic');
+    assert.deepEqual(graph.functionGraph.edges[0].evidence, [graph.functionGraph.edges[0].sites[0].at]);
+    assert.equal(graph.functionGraph.unresolved[0].resolution, 'unresolved');
+    assert.deepEqual(graph.functionGraph.unresolved[0].evidence, [graph.functionGraph.unresolved[0].at]);
     assert.match(graph.languageCoverage![0].diagnostics.join(' '), /did not match/);
     fs.writeFileSync(path.join(root, 'source.py'), content.replace('and leaf()', 'and fake()'));
     const stale = await analyzeWorkspace(root, options);
@@ -76,6 +81,8 @@ export async function testNative() {
     assert.match(mixed.languageCoverage!.find(row => row.language === 'go')!.diagnostics[0], /timed out/);
     assert.equal(mixed.functionGraph.edges.length, 2);
     assert.ok(mixed.edges.some(edge => edge.from === 'main.ts' && edge.to === 'leaf.ts'));
+    assert.equal(mixed.edges.find(edge => edge.from === 'main.ts')?.resolution, 'resolved');
+    assert.ok(mixed.functionGraph.edges.some(edge => edge.kind === 'call' && edge.resolution === 'resolved'));
     for (const oldResult of [{ ...empty, version: 99 }, { ...empty, tool: 'old' }]) {
       const versionMismatch = await analyzeWorkspace(root, { analyzeNative: async () => ({
         ...output, bytes: Buffer.from(JSON.stringify(oldResult))

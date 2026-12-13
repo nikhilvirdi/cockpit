@@ -13,6 +13,8 @@ export { exclusionReport } from './exclusions';
 export {
   DependencyGraph,
   GraphEdge,
+  EdgeKind,
+  EdgeResolution,
   GraphNode,
   GraphEngineOptions,
   AnalyzedGraph,

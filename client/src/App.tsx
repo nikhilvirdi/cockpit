@@ -466,7 +466,10 @@ export default function App() {
             {' '}Use search or the inspector to keep exploring.
           </p>}
           {filteredVisible.nodes.length > 0 && !filteredVisible.edges.length && <p className="graph-message">
-            {view === 'files' ? 'No resolved dependencies in this view.' : 'No resolved calls in this view.'}
+            {view === 'files' ? 'No dependencies in this view.' : 'No calls in this view.'}
+          </p>}
+          {graph && <p className="graph-message edge-legend" aria-label="Edge legend">
+            <span aria-hidden="true" />Heuristic edge
           </p>}
 
           <div className="canvas-frame">
@@ -542,7 +545,7 @@ function Coverage({ graph }: { graph: NonNullable<GraphData['functionGraph']> })
   return (
     <div className="coverage-body">
       <p>{total
-        ? 'Only resolved calls appear as graph edges. ' + graph.unresolved.length + ' ambiguous or unresolved call sites.'
+        ? graph.unresolved.length + ' ambiguous or unresolved call sites appear separately from graph edges.'
         : 'The response contains no further coverage details.'}</p>
       <ul className="evidence-list">
         {diagnostics.slice(0, limit).map((item, i) => <li key={'diagnostic-' + i}>

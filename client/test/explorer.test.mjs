@@ -284,7 +284,7 @@ test('compiler-backed upload, call evidence, focus, expansion and file navigatio
   await call.getByRole('button', { name: /overloaded.*lib\/service/ }).click();
   await fn.getByText('Direct callers', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Back to files' }).click();
-  await dependency.getByText('Resolved calls between files', { exact: true }).waitFor();
+  await dependency.getByText('Calls between files', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Functions', exact: true }).click();
   await fn.getByText('Direct callers', { exact: true }).waitFor();
   await fn.getByRole('button', { name: 'Open declaration file' }).click();
@@ -494,11 +494,14 @@ test('mixed-language local upload reports missing analyzer or shows native depen
   await page.locator('.coverage .evidence-list li').filter({ hasText: 'Go ·' }).getByText('Stable', { exact: true }).waitFor();
   await page.locator('.coverage .evidence-list li').filter({ hasText: 'C++ ·' }).getByText('Experimental', { exact: true }).waitFor();
   if (process.env.COCKPIT_ANALYZER_IMAGE) {
-    assert.ok(data.edges.some(edge => edge.from === 'go/main.go' && edge.kind === 'import'));
+    assert.ok(data.edges.some(edge => edge.from === 'go/main.go' && edge.kind === 'package' && edge.resolution === 'resolved'));
     assert.ok(data.edges.some(edge => edge.from === 'java/src/app/Runner.java' && edge.kind === 'import'));
     const { edges } = await canvasState(page);
     assert.ok(edges.some(edge => edge.source === 'go/main.go' && edge.target.startsWith('package:go:') && edge.drawable));
     assert.ok(edges.some(edge => edge.source === 'java/src/app/Runner.java' && edge.target === 'java/src/other/Base.java' && edge.drawable));
+    await page.getByText('Heuristic edge', { exact: true }).waitFor();
+    assert.ok(await page.locator('.graph-surface').evaluate(element =>
+      element._cyreg.cy.edges('.heuristic-edge').some(edge => edge.style('line-style') === 'dotted')));
     await search(page, 'java/src/app/Runner.java');
     await page.getByRole('button', { name: 'Inspect dependency to java/src/other/Base.java' }).click();
     const inspector = page.getByRole('complementary', { name: 'Dependency inspector' });

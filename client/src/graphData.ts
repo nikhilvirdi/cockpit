@@ -1,4 +1,4 @@
-import type { CallableNode, FunctionGraph, GraphData, Language, LanguageCoverage, PresentedFunctionGraph, SourceRange } from './types';
+import type { CallableNode, EdgeResolution, FunctionGraph, GraphData, Language, LanguageCoverage, PresentedFunctionGraph, SourceRange } from './types';
 import { exclusionKinds, type AnalysisExclusion } from '../../core/src/exclusions';
 import { skipReasons } from '../../core/src/coverage';
 
@@ -9,6 +9,8 @@ function object(value: unknown): value is Record<string, unknown> {
 const string = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 const number = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 const array = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
+const readResolution = (value: unknown): EdgeResolution =>
+  value === 'resolved' || value === 'unresolved' ? value : 'heuristic';
 const isLanguage = (value: unknown): value is Language =>
   ['javascript', 'typescript', 'python', 'go', 'java', 'c', 'cpp'].some(language => language === value);
 
@@ -41,18 +43,21 @@ function readFunctionGraph(value: unknown): PresentedFunctionGraph | undefined {
     const sites = array(edge.sites).flatMap(site => object(site) && range(site.at) && range(site.target)
       ? [{ at: site.at, target: site.target, signature: range(site.signature) ? site.signature : undefined }] : []);
     if (!sites.length || sites.length !== array(edge.sites).length) incomplete = true;
-    edges.set(edge.id, { id: edge.id, caller: edge.caller, callee: edge.callee, kind: edge.kind, sites });
+    edges.set(edge.id, { id: edge.id, caller: edge.caller, callee: edge.callee, kind: 'call',
+      invocation: edge.invocation === 'construct' || edge.kind === 'construct' ? 'construct' : 'call',
+      resolution: readResolution(edge.resolution), evidence: Array.isArray(edge.evidence) ? edge.evidence.filter(range) : sites.map(site => site.at), sites });
   }
   const unresolved = array(value.unresolved).flatMap<FunctionGraph['unresolved'][number]>(item => object(item) && range(item.at) && string(item.reason)
     && (item.status === 'ambiguous' || item.status === 'unresolved')
-    ? [{ at: item.at, reason: item.reason, status: item.status, caller: string(item.caller) ? item.caller : undefined,
+    ? [{ at: item.at, kind: 'call', resolution: 'unresolved', evidence: [item.at],
+      reason: item.reason, status: item.status, caller: string(item.caller) ? item.caller : undefined,
       candidates: array(item.candidates).filter(string) }] : []);
   const diagnostics = array(value.diagnostics).flatMap(item => object(item) && number(item.code) && string(item.reason)
     ? [{ code: item.code, reason: item.reason, at: range(item.at) ? item.at : undefined }] : []);
   const moduleCalls = array(value.moduleCalls).flatMap<FunctionGraph['moduleCalls'][number]>(item => object(item) && range(item.at) && range(item.target)
     && string(item.callee) && nodes.has(item.callee) && (item.kind === 'call' || item.kind === 'construct')
     ? [{ at: item.at, target: item.target, signature: range(item.signature) ? item.signature : undefined,
-      callee: item.callee, kind: item.kind }] : []);
+      callee: item.callee, kind: item.kind, resolution: readResolution(item.resolution) }] : []);
   incomplete ||= nodes.size !== value.nodes.length || edges.size !== value.edges.length
     || unresolved.length !== array(value.unresolved).length || diagnostics.length !== array(value.diagnostics).length
     || moduleCalls.length !== array(value.moduleCalls).length;
@@ -76,10 +81,12 @@ export function readGraph(value: unknown): GraphData {
       language: isLanguage(node.language) ? node.language : undefined
     });
   }
-  const edges = value.edges.flatMap(edge => object(edge) && string(edge.from) && nodes.has(edge.from)
+  const edges = value.edges.flatMap<GraphData['edges'][number]>(edge => object(edge) && string(edge.from) && nodes.has(edge.from)
     && string(edge.to) && nodes.has(edge.to) ? [{
       from: edge.from, to: edge.to,
-      kind: edge.kind === 'include' || edge.kind === 'import' || edge.kind === 'reference' ? edge.kind : undefined,
+      kind: edge.kind === 'include' ? 'include' : edge.kind === 'package' || nodes.get(edge.to)?.kind === 'package' ? 'package' : 'import',
+      evidenceKind: edge.evidenceKind === 'reference' || edge.kind === 'reference' ? 'reference' : undefined,
+      resolution: readResolution(edge.resolution),
       evidence: array(edge.evidence).filter(range),
       configurations: array(edge.configurations).filter(string),
       additionalEvidence: object(edge.additionalEvidence) ? {
@@ -87,13 +94,14 @@ export function readGraph(value: unknown): GraphData {
         include: array(edge.additionalEvidence.include).filter(range),
         reference: array(edge.additionalEvidence.reference).filter(range)
       } : undefined
-    } as GraphData['edges'][number]] : []);
+    }] : []);
   const cycles = array(object(value.analysis) ? value.analysis.cycles : undefined)
     .filter((cycle): cycle is string[] => Array.isArray(cycle) && cycle.length > 0
       && cycle.every(id => string(id) && nodes.has(id)));
   const dependencyIssues = array(value.dependencyIssues).flatMap<NonNullable<GraphData['dependencyIssues']>[number]>(item =>
     object(item) && range(item.at) && nodes.has(item.at.file) && string(item.reason) && (item.kind === 'import' || item.kind === 'include')
-      ? [{ at: item.at, reason: item.reason, kind: item.kind, specifier: string(item.specifier) ? item.specifier : undefined }] : []);
+      ? [{ at: item.at, reason: item.reason, kind: item.kind, resolution: 'unresolved', evidence: [item.at],
+        specifier: string(item.specifier) ? item.specifier : undefined }] : []);
   const externalImports = array(value.externalImports).flatMap<NonNullable<GraphData['externalImports']>[number]>(item =>
     object(item) && range(item.at) && nodes.has(item.at.file) && string(item.specifier) && string(item.packageName)
       ? [{ at: item.at, specifier: item.specifier, packageName: item.packageName }] : []);

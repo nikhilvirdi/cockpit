@@ -13,12 +13,21 @@ export interface GraphNode {
 }
 
 export type DependencyKind = 'import' | 'include' | 'reference';
+export type EdgeKind = 'import' | 'include' | 'package' | 'call';
+export type EdgeResolution = 'resolved' | 'heuristic' | 'unresolved';
 
-export interface GraphEdge {
+interface EdgeProvenance {
+  kind: EdgeKind;
+  resolution: EdgeResolution;
+  evidence: SourceRange[];
+}
+
+export interface GraphEdge extends EdgeProvenance {
   from: string;
   to: string;
-  kind?: DependencyKind;
-  evidence?: SourceRange[];
+  kind: Exclude<EdgeKind, 'call'>;
+  /** Java reference-only dependencies retain their source evidence category. */
+  evidenceKind?: 'reference';
   /** Additional evidence categories for the same directed dependency. */
   additionalEvidence?: Partial<Record<DependencyKind, SourceRange[]>>;
   /** Repository-relative build configuration files that informed this dependency. */
@@ -38,9 +47,10 @@ export interface ExternalImport {
   packageName: string;
 }
 
-export interface DependencyIssue {
+export interface DependencyIssue extends EdgeProvenance {
   at: SourceRange;
   kind: 'import' | 'include';
+  resolution: 'unresolved';
   specifier?: string;
   reason: string;
 }
@@ -98,16 +108,21 @@ export interface CallEvidence {
   signature?: SourceRange;
 }
 
-export interface FunctionCallEdge {
+export type InvocationKind = 'call' | 'construct';
+
+export interface FunctionCallEdge extends EdgeProvenance {
   id: string;
   caller: string;
   callee: string;
-  kind: 'call' | 'construct';
+  kind: 'call';
+  invocation: InvocationKind;
   sites: CallEvidence[];
 }
 
-export interface UnresolvedCall {
+export interface UnresolvedCall extends EdgeProvenance {
   at: SourceRange;
+  kind: 'call';
+  resolution: 'unresolved';
   caller?: string;
   status: 'unresolved' | 'ambiguous';
   reason: string;
@@ -117,7 +132,7 @@ export interface UnresolvedCall {
 export interface FunctionGraph {
   nodes: CallableNode[];
   edges: FunctionCallEdge[];
-  moduleCalls: Array<CallEvidence & { callee: string; kind: FunctionCallEdge['kind'] }>;
+  moduleCalls: Array<CallEvidence & { callee: string; kind: InvocationKind; resolution: EdgeResolution }>;
   unresolved: UnresolvedCall[];
   coverage: 'complete' | 'partial' | 'unavailable';
   diagnostics: Array<{ code: number; reason: string; at?: SourceRange }>;

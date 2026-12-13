@@ -3,7 +3,7 @@ import { isBuiltin } from 'node:module';
 import { Project, SyntaxKind, Node, ts } from 'ts-morph';
 import { DependencyGraph, DependencyIssue, ExternalImport, GraphEdge, GraphNode, GraphEngineOptions } from './types';
 import { walkDirectory, toPosixPath, SUPPORTED_EXTENSIONS, isSourceFile } from './scanner';
-import { configuredSourceFiles, loadTsConfig, loadTsConfigForFile, TsConfigInfo } from './tsconfig';
+import { configuredSourceFiles, loadTsConfig, loadTsConfigForFile, TsConfigInfo, workspaceSystem } from './tsconfig';
 import { resolveImportTarget } from './resolver';
 import { isCommonJsRequire } from './commonJs';
 import { sourceRange } from './sourceRange';
@@ -14,6 +14,7 @@ const graphProjects = new WeakMap<DependencyGraph, {
   rootDir: string;
   diagnostics: Set<ts.Diagnostic>;
   fileConfigs: Map<string, TsConfigInfo>;
+  usedFallback: Set<string>;
   excludedFiles?: string[];
 }>();
 
@@ -26,6 +27,7 @@ export function createAnalysisProject(rootDir: string, files: string[], explicit
   const projectFilesSet = new Set(files.map(file => path.resolve(file)));
   const diagnostics = new Set(rootConfig.diagnostics);
   const fileConfigs = new Map<string, TsConfigInfo>();
+  const usedFallback = new Set<string>();
   for (const file of projectFilesSet) {
     const config = configuredFiles?.get(file) ?? (explicitConfig ? rootConfig : loadTsConfigForFile(file, rootDir));
     fileConfigs.set(file, config);
@@ -63,6 +65,7 @@ export function createAnalysisProject(rootDir: string, files: string[], explicit
           const target = resolveImportTarget({
             rootDir, fromFilePath: importer, specifier, tsConfigInfo: config, projectFilesSet
           });
+          if (target) usedFallback.add(path.resolve(importer));
           return target ? { resolvedFileName: toPosixPath(target) } : undefined;
         });
       }
@@ -70,7 +73,7 @@ export function createAnalysisProject(rootDir: string, files: string[], explicit
   });
 
   for (const file of projectFilesSet) project.addSourceFileAtPathIfExists(file);
-  return { project, rootDir, diagnostics, projectFilesSet, fileConfigs };
+  return { project, rootDir, diagnostics, projectFilesSet, fileConfigs, usedFallback };
 }
 
 /**
@@ -112,6 +115,27 @@ export function buildDependencyGraph(targetPath: string, options?: GraphEngineOp
   const externalImports: ExternalImport[] = [];
   const externalPackageName = externalPackages(rootDir, projectFilesSet);
   const checker = project.getTypeChecker().compilerObject;
+  const system = workspaceSystem(rootDir);
+  const moduleCaches = new Map<TsConfigInfo | undefined, ts.ModuleResolutionCache>();
+
+  function compilerAgrees(importer: string, specifier: string, literal: Node | undefined, target: string) {
+    const config = fileConfigs.get(importer);
+    const options = { ...project.getCompilerOptions(), ...config?.compilerOptions };
+    let cache = moduleCaches.get(config);
+    if (!cache) {
+      cache = ts.createModuleResolutionCache(rootDir, name => system.useCaseSensitiveFileNames ? name : name.toLowerCase(), options);
+      moduleCaches.set(config, cache);
+    }
+    const node = literal?.compilerNode;
+    const mode = node && ts.isStringLiteralLike(node) ? ts.getModeForUsageLocation(node.getSourceFile(), node, options) : undefined;
+    try {
+      const name = ts.resolveModuleName(specifier, importer, options, system, cache, undefined, mode).resolvedModule?.resolvedFileName;
+      return !!name && path.resolve(name) === target;
+    } catch {
+      // An independent compiler check must never change the existing graph.
+      return false;
+    }
+  }
 
   for (const sourceFile of project.getSourceFiles()) {
     const fromFilePath = path.resolve(sourceFile.getFilePath());
@@ -161,7 +185,8 @@ export function buildDependencyGraph(targetPath: string, options?: GraphEngineOp
         if (Node.isStringLiteral(argument) || Node.isNoSubstitutionTemplateLiteral(argument)) {
           rawSpecifiers.push({ specifier: argument.getLiteralValue(), site: callExpr, literal: argument });
         } else {
-          dependencyIssues.push({ at: rangeOf(callExpr), kind: 'import', reason: 'The module path is computed at runtime.' });
+          const at = rangeOf(callExpr);
+          dependencyIssues.push({ at, kind: 'import', resolution: 'unresolved', evidence: [at], reason: 'The module path is computed at runtime.' });
         }
       }
     }
@@ -182,17 +207,23 @@ export function buildDependencyGraph(targetPath: string, options?: GraphEngineOp
 
         const edgeKey = JSON.stringify([fromRelative, toRelative]);
         const evidence = rangeOf(site);
+        const resolution = compilerAgrees(fromFilePath, specifier, literal, resolvedTarget) ? 'resolved' : 'heuristic';
         const existing = edgesByPair.get(edgeKey);
-        if (existing) existing.evidence!.push(evidence);
-        else edgesByPair.set(edgeKey, { from: fromRelative, to: toRelative, kind: 'import', evidence: [evidence],
+        if (existing) {
+          existing.evidence.push(evidence);
+          if (resolution === 'resolved') existing.resolution = resolution;
+        } else edgesByPair.set(edgeKey, { from: fromRelative, to: toRelative, kind: 'import', resolution, evidence: [evidence],
           ...(configurations && { configurations }) });
       } else if (!isBuiltin(specifier)) {
         const declarations = literal && checker.getSymbolAtLocation(literal.compilerNode)?.declarations;
         const packageName = externalPackageName(fromFilePath, specifier, config,
           declarations ? declarations.map(declaration => declaration.getSourceFile().fileName) : []);
         if (packageName) externalImports.push({ at: rangeOf(site), specifier: specifier.slice(0, 1024), packageName });
-        if (!declarations?.length) dependencyIssues.push({ at: rangeOf(site), kind: 'import', specifier: specifier.slice(0, 1024),
-          reason: 'The module could not be resolved with the source and configuration in this workspace.' });
+        if (!declarations?.length) {
+          const at = rangeOf(site);
+          dependencyIssues.push({ at, kind: 'import', resolution: 'unresolved', evidence: [at], specifier: specifier.slice(0, 1024),
+            reason: 'The module could not be resolved with the source and configuration in this workspace.' });
+        }
       }
     }
   }

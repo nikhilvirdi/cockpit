@@ -97,7 +97,8 @@ export function buildFunctionGraph(
   project: Project,
   graphNodes: GraphNode[],
   rootDir: string,
-  configDiagnostics: Iterable<ts.Diagnostic>
+  configDiagnostics: Iterable<ts.Diagnostic>,
+  usedFallback: ReadonlySet<string>
 ): FunctionGraph {
   const program = project.getProgram().compilerObject;
   const checker = project.getTypeChecker().compilerObject;
@@ -577,6 +578,7 @@ export function buildFunctionGraph(
     if (target.status !== 'resolved' || initializer || error) {
       unresolvedCalls.push({
         at, ...(caller && { caller }),
+        kind: 'call', resolution: 'unresolved', evidence: [at],
         status: target.status === 'ambiguous' ? 'ambiguous' : 'unresolved',
         reason: target.status !== 'resolved' ? target.reason
           : error ? 'TypeScript rejected the call (TS' + error.code + ')'
@@ -587,6 +589,8 @@ export function buildFunctionGraph(
     }
 
     const callee = target.node.id;
+    const resolution = signature && nodes.get(signature)?.id === callee && (target.node.file === file || !usedFallback.size)
+      ? 'resolved' : 'heuristic';
     const evidence: CallEvidence = { at, target: target.node.declaration };
     if (signature && !nodes.has(signature)) {
       const signatureFile = files.get(signature.getSourceFile());
@@ -596,17 +600,19 @@ export function buildFunctionGraph(
       }
     }
     if (!caller) {
-      moduleCalls.push({ ...evidence, callee, kind });
+      moduleCalls.push({ ...evidence, callee, kind, resolution });
       continue;
     }
 
     const id = JSON.stringify([caller, callee, kind]);
     let edge = edges.get(id);
     if (!edge) {
-      edge = { id, caller, callee, kind, sites: [] };
+      edge = { id, caller, callee, kind: 'call', invocation: kind, resolution, evidence: [], sites: [] };
       edges.set(id, edge);
     }
     edge.sites.push(evidence);
+    edge.evidence.push(at);
+    if (resolution === 'resolved') edge.resolution = resolution;
   }
 
   return {

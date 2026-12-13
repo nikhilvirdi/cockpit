@@ -35,6 +35,7 @@ export function graphElements(nodes: ViewNode[], edges: ViewEdge[], nodeMap: Map
       if (edge.cycle) classNames.push('cycle');
       if (edge.symbols?.some(item => !item.typeOnly)) classNames.push('symbol-edge');
       else if (edge.symbols?.length) classNames.push('type-edge');
+      if (edge.resolution === 'heuristic') classNames.push('heuristic-edge');
 
       return {
         group: 'edges' as const,

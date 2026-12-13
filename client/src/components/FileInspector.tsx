@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { FunctionGraph, GraphData, Selection, SourceRange, View } from '../types';
 import { sourceRangeKey } from '../../../core/src/types';
-import { languageName, location } from '../graphView';
+import { languageName, location, resolutionCounts, resolutionLabel } from '../graphView';
 import type { GraphIndex, ViewEdge, ViewNode } from '../graphView';
 import type { Theme } from '../theme';
 import CopyButton from './CopyButton';
@@ -140,7 +140,7 @@ export default function FileInspector({
                 </div>
                 <div className="inspector-cell">
                   <span className="cell-label">Callees</span>
-                  <span className="cell-value cell-count">{outgoing.length}</span>
+                  <span className="cell-value">{resolutionCounts(outgoing)}</span>
                 </div>
                 <div className="inspector-cell inspector-cell-path">
                   <div className="cell-header-row">
@@ -156,7 +156,7 @@ export default function FileInspector({
                 </div>
                 <div className="inspector-cell">
                   <span className="cell-label">Callers</span>
-                  <span className="cell-value cell-count">{incoming.length}</span>
+                  <span className="cell-value">{resolutionCounts(incoming)}</span>
                 </div>
               </div>
             ) : (
@@ -170,7 +170,7 @@ export default function FileInspector({
                 </div>
                 <div className="inspector-cell">
                   <span className="cell-label">Dependencies</span>
-                  <span className="cell-value cell-count">{outgoing.length}</span>
+                  <span className="cell-value">{resolutionCounts(outgoing)}</span>
                 </div>
                 <div className="inspector-cell inspector-cell-path">
                   <div className="cell-header-row">
@@ -181,7 +181,7 @@ export default function FileInspector({
                 </div>
                 <div className="inspector-cell">
                   <span className="cell-label">Dependents</span>
-                  <span className="cell-value cell-count">{incoming.length}</span>
+                  <span className="cell-value">{resolutionCounts(incoming)}</span>
                 </div>
               </div>
             )}
@@ -235,7 +235,7 @@ export default function FileInspector({
             </Section>
             {moduleCalls.length > 0 && (
               <details className="inspector-details">
-                <summary>Module initialization calls ({moduleCalls.length})</summary>
+                <summary>Module initialization calls ({resolutionCounts(moduleCalls)})</summary>
                 <ul className="evidence-list">
                   {moduleCalls.map((call, i) => (
                     <li key={i}>
@@ -274,11 +274,15 @@ export default function FileInspector({
               <Endpoint role={functions ? 'Caller' : 'Consumer'} node={from} onFocus={onFocus} />
               <Endpoint role={functions ? 'Callee' : 'Supplier'} node={to} onFocus={onFocus} />
             </div>
-            {edge.cycle && <span className="cycle-note">Circular dependency</span>}
-            {!edge.call && (['import', 'include', 'reference'] as const).map(kind => {
-              const sites = [...((edge.dependency ?? 'import') === kind ? edge.evidence ?? [] : []),
-                ...(edge.additionalEvidence?.[kind] ?? [])];
-              return sites.length > 0 && <Section key={kind} title={{ import: 'Import sites', include: 'Include sites', reference: 'Reference sites' }[kind]}>
+            <div className="inspector-meta">
+              {edge.resolution && <span className="muted">{resolutionLabel[edge.resolution]}</span>}
+              {edge.cycle && <span className="cycle-note">Circular dependency</span>}
+            </div>
+            {!edge.call && (['import', 'include', 'package', 'reference'] as const).map(kind => {
+              const sites = [...((edge.evidenceKind ?? edge.dependency ?? 'import') === kind ? edge.evidence ?? [] : []),
+                ...(kind === 'package' ? [] : edge.additionalEvidence?.[kind] ?? [])];
+              return sites.length > 0 && <Section key={kind} title={{ import: 'Import sites', include: 'Include sites',
+                package: 'Package import sites', reference: 'Reference sites' }[kind]}>
                 <ul className="evidence-list">{sites.map((at, i) => <li key={i}><Location range={at} evidence={sourceEvidence} /></li>)}</ul>
               </Section>;
             })}
@@ -288,7 +292,7 @@ export default function FileInspector({
               </ul>
             </Section>}
             {edge.call ? (
-              <Section title={edge.call.kind === 'construct' ? 'Constructor call sites' : 'Call sites'}>
+              <Section title={edge.call.invocation === 'construct' ? 'Constructor call sites' : 'Call sites'}>
                 {edge.call.sites.length ? (
                   <ol className="evidence-list">
                     {edge.call.sites.map((site, i) => (
@@ -324,7 +328,8 @@ export default function FileInspector({
               </Section>
             )}
             {!!callsForEdge.length && (
-              <Section title="Resolved calls between files">
+              <Section title="Calls between files">
+                <p className="muted">{resolutionCounts(callsForEdge)}</p>
                 <ul className="relation-list">
                   {callsForEdge.map(call => (
                     <li key={call.id}>

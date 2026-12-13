@@ -119,6 +119,7 @@ export function getGraphStyles(theme: Theme): StylesheetJson {
         opacity: 1,
       },
     },
+    { selector: 'edge.heuristic-edge', style: { 'line-style': 'dotted' } },
     {
       selector: 'node.active, node.hover',
       style: {

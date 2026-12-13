@@ -1,4 +1,4 @@
-import type { CallableNode, FunctionGraph, GraphData, Language, SourceRange, SymbolUsageItem } from './types';
+import type { CallableNode, EdgeResolution, FunctionGraph, GraphData, Language, SourceRange, SymbolUsageItem } from './types';
 
 export interface ViewNode {
   id: string;
@@ -20,6 +20,8 @@ export interface ViewEdge {
   symbols?: SymbolUsageItem[];
   call?: FunctionGraph['edges'][number];
   dependency?: GraphData['edges'][number]['kind'];
+  evidenceKind?: GraphData['edges'][number]['evidenceKind'];
+  resolution?: EdgeResolution;
   evidence?: SourceRange[];
   additionalEvidence?: GraphData['edges'][number]['additionalEvidence'];
   configurations?: string[];
@@ -32,6 +34,16 @@ export const basename = (file: string) => file.split('/').at(-1) || file;
 export const languageName: Record<Language, string> = {
   javascript: 'JavaScript', typescript: 'TypeScript', python: 'Python', go: 'Go', java: 'Java', c: 'C', cpp: 'C++'
 };
+export const resolutionLabel: Record<EdgeResolution, string> = {
+  resolved: 'Resolved', heuristic: 'Heuristic', unresolved: 'Unresolved',
+};
+
+export function resolutionCounts(edges: ReadonlyArray<{ resolution?: EdgeResolution }>) {
+  const counts = { resolved: 0, heuristic: 0, unresolved: 0 };
+  for (const edge of edges) counts[edge.resolution ?? 'heuristic']++;
+  const summary = `${counts.resolved} resolved · ${counts.heuristic} heuristic`;
+  return counts.unresolved ? `${summary} · ${counts.unresolved} unresolved` : summary;
+}
 
 export function location(range?: SourceRange) {
   if (!range) return 'Location unavailable';
@@ -73,7 +85,8 @@ export function indexGraphs(data: GraphData) {
     const id = edgeKey(edge.from, edge.to);
     const group = cycles.get(edge.from);
     return { id, source: edge.from, target: edge.to, cycle: group !== undefined && group === cycles.get(edge.to), symbols: symbols.get(id) || [],
-      evidence: edge.evidence, dependency: edge.kind, additionalEvidence: edge.additionalEvidence, configurations: edge.configurations };
+      evidence: edge.evidence, dependency: edge.kind, evidenceKind: edge.evidenceKind, resolution: edge.resolution,
+      additionalEvidence: edge.additionalEvidence, configurations: edge.configurations };
   }));
 
   const functionsByFile = new Map<string, string[]>();
@@ -97,7 +110,7 @@ export function indexGraphs(data: GraphData) {
     return { ...node, context: shared ? node.file : basename(node.file) };
   });
   const functions = index(functionNodes, (data.functionGraph?.edges ?? []).map(call => ({
-    id: call.id, source: call.caller, target: call.callee, call,
+    id: call.id, source: call.caller, target: call.callee, resolution: call.resolution, evidence: call.evidence, call,
   })));
   const callsByFilePair = new Map<string, ViewEdge[]>();
   for (const edge of functions.edges) {
