@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { gzipSync } from 'node:zlib';
 import { version } from '../../package.json';
 import { readGraph } from '../src/graphData';
-import { MAX_SNAPSHOT_BYTES, parseSnapshot, readSnapshotFile, serializeSnapshot } from '../src/snapshot';
+import { MAX_SNAPSHOT_BYTES, parseSnapshot, readSnapshotFile, readSnapshotResponse, serializeSnapshot } from '../src/snapshot';
 import type { SnapshotView } from '../src/snapshot';
 
 const golden = readFileSync(new URL('./fixtures/snapshot-v1.0.json', import.meta.url), 'utf8');
@@ -66,4 +67,16 @@ test('rejects malformed, unsafe, incompatible, and oversized snapshots', async (
   assert.throws(() => parseSnapshot('{'), /valid JSON/);
   await assert.rejects(readSnapshotFile({ size: MAX_SNAPSHOT_BYTES + 1 } as Blob), /32 MiB/);
   await assert.rejects(readSnapshotFile(new Blob([new Uint8Array([0xff])])), /UTF-8/);
+});
+
+test('reads gzip snapshots and keeps source credits when sharing a copy', async () => {
+  const original = parseSnapshot(golden);
+  const credits = { attribution: 'Fixture author', license: 'MIT', notice: 'Fixture license notice ' + String.fromCodePoint(0x2014, 0x1f680) };
+  const data = serializeSnapshot(original.graph, 'example', undefined, created, credits);
+  assert.ok(data.includes('\\u2014\\ud83d\\ude80'));
+  const restored = await readSnapshotResponse(new Response(gzipSync(data)), true);
+  assert.deepEqual(restored.credits, credits);
+  assert.equal(serializeSnapshot(restored.graph, 'example', restored.viewState, created, restored.credits), data);
+  const oversized = gzipSync(Buffer.alloc(MAX_SNAPSHOT_BYTES + 1, 32));
+  await assert.rejects(readSnapshotResponse(new Response(oversized), true), /32 MiB/);
 });

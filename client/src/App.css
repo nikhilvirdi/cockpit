@@ -81,6 +81,8 @@ small { color: var(--muted); }
 .source-controls { padding-bottom: 13px; }
 .source-body { display: grid; gap: 9px; }
 .source-body form:not([hidden]) { display: grid; gap: 7px; }
+.example-list li + li { border-top: 1px solid var(--border); }
+.example-list .node-link { overflow-wrap: anywhere; }
 .explorer-controls { display: grid; gap: 8px; padding-top: 14px; }
 .search-label-row {
   display: flex;

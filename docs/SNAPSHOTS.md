@@ -1,6 +1,6 @@
 # Cockpit snapshots
 
-Snapshots are UTF-8 JSON files. In the export menu, choose **Snapshot JSON** to download the whole analysis result. A GitHub export uses the repository name and the first eight commit characters in its filename. Open it with **Import snapshot** to explore the saved result using the frontend alone.
+Snapshots are UTF-8 JSON files. Unicode escapes preserve non-ASCII source text on decoding. In the export menu, choose **Snapshot JSON** to download the whole analysis result. A GitHub export uses the repository name and the first eight commit characters in its filename. Open it with **Import snapshot** to explore the saved result using the frontend alone.
 
 ## Format
 
@@ -12,8 +12,9 @@ Snapshots are UTF-8 JSON files. In the export menu, choose **Snapshot JSON** to 
 | `source` | `kind: github` with `url` and the full resolved `commit`, or `kind: upload` with the folder basename in `folder`. |
 | `graph` | The normalized analysis result, with source information recorded in the envelope. Contains file and package nodes, dependencies, callables and calls, edge kind and resolution, source ranges, cycles, symbol uses, language coverage and diagnostics, entry points, exclusions, and available source excerpts. |
 | `viewState` | Optional `mode` (`overview`, `files`, or `functions`), `focusedNode` ID, and `expandedFolders` as repository-relative directory paths. |
+| `credits` | Optional attribution, SPDX license identifier, and the full upstream notice. Gallery snapshots carry these credits when they are exported again. |
 
-Version 1.0 defined the saved analysis. Version 1.1 adds the optional view state. Cockpit reads both. An unsupported major is rejected before the graph is loaded. A newer minor requires a newer reader. Missing view state opens the repository overview. The snapshot stores no local absolute paths, theme, renderer coordinates, or active queries. Paths authored inside the original source can appear in excerpts as text.
+Version 1.0 defined the saved analysis. Version 1.1 adds optional view state and credits. Cockpit reads both. An unsupported major is rejected before the graph is loaded. A newer minor requires a newer reader. Missing view state opens the repository overview. The snapshot stores no local absolute paths, theme, renderer coordinates, or active queries. Paths authored inside the original source can appear in excerpts as text.
 
 The graph is sufficient to browse and query the captured analysis. It is not a source archive or a rerunnable analysis. Cockpit retains up to 480 UTF-16 code units per excerpt, plus a truncation marker, within 512 KiB total. Some covered ranges have only a source location. GitHub locations link to the recorded revision when the user opens them.
 

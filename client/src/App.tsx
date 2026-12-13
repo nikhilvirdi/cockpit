@@ -21,6 +21,7 @@ import { topFanIn } from './orientation';
 import { applyTheme, getStoredTheme, type Theme } from './theme';
 import { isTestPath } from './testFiles';
 import { readSnapshotFile, snapshotName, type LoadedSnapshot, type SnapshotMetadata } from './snapshot';
+import { loadExample, type Example } from './examples';
 import readme from '../../README.md?raw';
 import './App.css';
 
@@ -50,7 +51,7 @@ interface Exploration {
   depth: number;
 }
 
-type LoadMode = InputMode | 'snapshot';
+type LoadMode = keyof typeof analysisMessage;
 
 interface AnalysisRequest {
   mode: LoadMode;
@@ -454,7 +455,7 @@ export default function App() {
       closeQuery();
       setGraphVersion(id);
       setSourceName(imported ? snapshotName(imported.source) : request.label);
-      setSnapshot(imported && { source: imported.source, createdAt: imported.createdAt });
+      setSnapshot(imported && { source: imported.source, createdAt: imported.createdAt, credits: imported.credits });
       setView(imported?.viewState?.mode ?? 'overview');
       changeScope(repositoryScope);
       setFileState(overview);
@@ -495,6 +496,10 @@ export default function App() {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
     if (file) void runAnalysis({ mode: 'snapshot', label: file.name, run: () => readSnapshotFile(file) });
+  }
+
+  function openExample(example: Example) {
+    void runAnalysis({ mode: 'snapshot', label: example.name, run: signal => loadExample(example, signal) });
   }
 
   function cancelAnalysis() {
@@ -630,6 +635,7 @@ export default function App() {
           onAnalyze={analyzeGithub}
           onFolder={pickFolder}
           onImport={() => snapshotInput.current?.click()}
+          onExample={openExample}
           view={view}
           onView={toggleView}
           search={query}
@@ -793,6 +799,7 @@ export default function App() {
           sourceName={sourceName}
           view={view === 'functions' ? 'functions' : 'files'}
           result={graph}
+          credits={snapshot?.credits}
           viewState={{ mode: view, focusedNode: state.focus, expandedFolders: [...directoryScope.expanded].flatMap(id => {
             const folder = directories.folders.get(id);
             return folder ? [folder.path] : [];

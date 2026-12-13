@@ -9,6 +9,6 @@ export type CallableNode = Omit<AnalyzedGraph['functionGraph']['nodes'][number],
 };
 export type PresentedFunctionGraph = Omit<AnalyzedGraph['functionGraph'], 'nodes'> & { nodes: CallableNode[] };
 export type GraphData = Omit<AnalyzedGraph, 'functionGraph'> & { functionGraph?: PresentedFunctionGraph };
-export type InputMode = 'github' | 'folder';
+export type InputMode = 'github' | 'folder' | 'examples';
 export type View = 'overview' | 'files' | 'functions';
 export type Selection = { kind: 'node' | 'edge'; id: string } | null;

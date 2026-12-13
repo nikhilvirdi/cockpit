@@ -4,6 +4,8 @@ import type { ViewNode } from '../graphView';
 import type { Theme } from '../theme';
 import SunIcon, { type SunIconHandle } from './icons/SunIcon';
 import MoonIcon, { type MoonIconHandle } from './icons/MoonIcon';
+import ExampleGallery from './ExampleGallery';
+import type { Example } from '../examples';
 
 interface Props {
   theme: Theme;
@@ -15,6 +17,7 @@ interface Props {
   onAnalyze: (url: string) => void;
   onFolder: () => void;
   onImport: () => void;
+  onExample: (example: Example) => void;
   view: View;
   onView: (view: View) => void;
   search: string;
@@ -38,7 +41,7 @@ interface Props {
 }
 
 export default function Sidebar({
-  theme, onToggleTheme, onSelectTheme, inputMode, loading, onInputMode, onAnalyze, onFolder, onImport,
+  theme, onToggleTheme, onSelectTheme, inputMode, loading, onInputMode, onAnalyze, onFolder, onImport, onExample,
   view, onView, search, onSearch, results, moreResults, onFocus,
   cycles, cycle, onCycle, onZoomIn, onZoomOut, onFit, onResetLayout,
   hasGraph, onOpenExport, hideTests, onToggleHideTests, orientation, onFindPath,
@@ -65,6 +68,7 @@ export default function Sidebar({
           <div className="segmented" aria-label="Source type">
             <button type="button" aria-pressed={inputMode === 'github'} onClick={() => onInputMode('github')}>GitHub</button>
             <button type="button" aria-pressed={inputMode === 'folder'} onClick={() => onInputMode('folder')}>Local folder</button>
+            <button type="button" aria-pressed={inputMode === 'examples'} onClick={() => onInputMode('examples')}>Examples</button>
           </div>
           <form hidden={inputMode !== 'github'} onSubmit={event => {
             event.preventDefault();
@@ -78,6 +82,7 @@ export default function Sidebar({
           {inputMode === 'folder' && (
             <button className="primary-button" type="button" disabled={loading} onClick={onFolder}>Select folder</button>
           )}
+          {inputMode === 'examples' && <ExampleGallery loading={loading} onExample={onExample} />}
           <button type="button" className="quiet-button" disabled={loading} onClick={onImport}>Import snapshot</button>
         </div>
       </div>

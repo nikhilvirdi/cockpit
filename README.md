@@ -70,6 +70,8 @@ Run `npm run dev:client` in a second terminal.
 
 Analysis opens the directory overview. Click a folder to expand or collapse it. Click a weighted link to inspect its underlying file dependencies. The Start here panel links to the files with the most dependents, explicit entry points, and the largest dependency cycle. [Entry-point rules](ARCHITECTURE.md#start-here)
 
+Use **Snapshot JSON** in the export menu to save an analysis and **Import snapshot** to reopen it. **Examples** opens precomputed snapshots from the frontend. [Snapshot format](docs/SNAPSHOTS.md), [Example gallery](docs/EXAMPLES.md)
+
 For native analysis, start Docker with a Linux engine and run `npm -w @cockpit/server run prepare:native` to build or reuse the trusted development image. Set `COCKPIT_ANALYZER_IMAGE` to the printed `sha256:` ID in the backend environment and start the backend. On Windows, use Docker Desktop in Linux-container mode.
 
 #### Start the production backend

@@ -17,6 +17,13 @@ export interface SnapshotView {
 export interface SnapshotMetadata {
   source: SnapshotSource;
   createdAt: string;
+  credits?: SnapshotCredits;
+}
+
+export interface SnapshotCredits {
+  attribution: string;
+  license: string;
+  notice: string;
 }
 
 export interface LoadedSnapshot extends SnapshotMetadata {
@@ -124,6 +131,16 @@ function checkSize(bytes: number) {
   if (bytes > MAX_SNAPSHOT_BYTES) throw new Error('Cockpit snapshots are limited to 32 MiB.');
 }
 
+function readCredits(value: unknown): SnapshotCredits | undefined {
+  if (value === undefined) return;
+  if (!record(value) || typeof value.attribution !== 'string' || !value.attribution || value.attribution.length > 512
+    || typeof value.license !== 'string' || !/^[\w.-]{1,32}$/.test(value.license)
+    || typeof value.notice !== 'string' || !value.notice || value.notice.length > 32 * 1024) {
+    return invalid('The source credits are malformed.');
+  }
+  return { attribution: value.attribution, license: value.license, notice: value.notice };
+}
+
 export function parseSnapshot(text: string): LoadedSnapshot {
   checkSize(utf8.encode(text).length);
   let value: unknown;
@@ -145,7 +162,8 @@ export function parseSnapshot(text: string): LoadedSnapshot {
   const graph = readSnapshotGraph(value.graph);
   const viewState = readView(value.viewState, graph);
   graph.source = source.kind === 'github' ? source : { kind: 'upload' };
-  return { graph, source, createdAt, viewState };
+  const credits = readCredits(value.credits);
+  return { graph, source, createdAt, viewState, ...(credits && { credits }) };
 }
 
 export async function readSnapshotFile(file: Blob): Promise<LoadedSnapshot> {
@@ -156,14 +174,49 @@ export async function readSnapshotFile(file: Blob): Promise<LoadedSnapshot> {
   return parseSnapshot(text);
 }
 
+export async function readSnapshotResponse(response: Response, gzip: boolean): Promise<LoadedSnapshot> {
+  if (!response.ok || !response.body) throw new Error('The example snapshot could not be downloaded.');
+  checkSize(Number(response.headers.get('content-length')));
+  let received = 0;
+  const transfer = response.body.pipeThrough(new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+    transform(bytes, controller) {
+      received += bytes.length;
+      checkSize(received);
+      controller.enqueue(bytes);
+    },
+  }));
+  // Fetch already decodes HTTP content encodings. The gallery normally serves gzip files as bytes.
+  const needsDecompression = gzip && response.headers.get('content-encoding') !== 'gzip';
+  const reader = (needsDecompression ? transfer.pipeThrough(new DecompressionStream('gzip')) : transfer).getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let text = '';
+  let expanded = 0;
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      expanded += chunk.value.length;
+      checkSize(expanded);
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+    text += decoder.decode();
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  return parseSnapshot(text);
+}
+
 export function snapshotName(source: SnapshotSource) {
   return source.kind === 'github' ? source.url.split('/').at(-1)! : source.folder;
 }
 
-export function serializeSnapshot(result: GraphData, folder: string, viewState?: SnapshotView, now = new Date()): string {
+export function serializeSnapshot(result: GraphData, folder: string, viewState?: SnapshotView, now = new Date(), credits?: SnapshotCredits): string {
   const { source: liveSource, ...graph } = readGraph(result);
   const source = readSource(liveSource?.kind === 'github' ? liveSource : { kind: 'upload', folder });
-  const text = JSON.stringify({ schemaVersion, cockpitVersion: version, createdAt: now.toISOString(), source, graph, viewState });
+  const text = JSON.stringify({ schemaVersion, cockpitVersion: version, createdAt: now.toISOString(), source, graph, viewState,
+    credits: readCredits(credits) })
+    .replace(/[\u0080-\uffff]/g, unit => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0'));
   checkSize(utf8.encode(text).length);
   return text;
 }

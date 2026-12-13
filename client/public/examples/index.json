@@ -1,0 +1,46 @@
+[
+  {
+    "id": "sindresorhus-p-limit",
+    "name": "p-limit",
+    "attribution": "Sindre Sorhus",
+    "license": "MIT",
+    "languages": [
+      "javascript",
+      "typescript"
+    ],
+    "fileCount": 5,
+    "commit": "a8a6fbec4e0e866d6d779b10889bb4f5567e70eb",
+    "gzip": true,
+    "jsonBytes": 273094,
+    "storedBytes": 27750
+  },
+  {
+    "id": "unjs-ufo",
+    "name": "ufo",
+    "attribution": "Pooya Parsa",
+    "license": "MIT",
+    "languages": [
+      "javascript",
+      "typescript"
+    ],
+    "fileCount": 7,
+    "commit": "f06c800d0c59f2a4a1b9ba65eb6cb61a84419be6",
+    "gzip": true,
+    "jsonBytes": 166214,
+    "storedBytes": 18184
+  },
+  {
+    "id": "pallets-itsdangerous",
+    "name": "itsdangerous",
+    "attribution": "Pallets",
+    "license": "BSD-3-Clause",
+    "languages": [
+      "python"
+    ],
+    "fileCount": 15,
+    "commit": "672971d66a2ef9f85151e53283113f33d642dabd",
+    "gzip": true,
+    "jsonBytes": 284625,
+    "storedBytes": 25838
+  }
+]

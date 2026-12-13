@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Core } from 'cytoscape';
 import { downloadBlob, exportGraph, sanitizeFilename, type ExportOptions } from '../graphExport.ts';
 import type { GraphIndex } from '../graphView';
-import { serializeSnapshot, type SnapshotView } from '../snapshot';
+import { serializeSnapshot, type SnapshotCredits, type SnapshotView } from '../snapshot';
 import type { Theme } from '../theme.ts';
 import type { GraphData } from '../types';
 
@@ -13,11 +13,12 @@ interface Props {
   sourceName: string;
   view: 'files' | 'functions';
   result: GraphData;
+  credits?: SnapshotCredits;
   viewState: SnapshotView;
   onClose: () => void;
 }
 
-export default function ExportPopover({ cy, graph, appTheme, sourceName, view, result, viewState, onClose }: Props) {
+export default function ExportPopover({ cy, graph, appTheme, sourceName, view, result, credits, viewState, onClose }: Props) {
   const [format, setFormat] = useState<'svg' | 'png' | 'snapshot'>('svg');
   const [theme, setTheme] = useState<Theme>(appTheme);
   const [background, setBackground] = useState<'solid' | 'transparent'>('solid');
@@ -59,7 +60,7 @@ export default function ExportPopover({ cy, graph, appTheme, sourceName, view, r
     try {
       if (format === 'snapshot') {
         const commit = result.source?.kind === 'github' ? '-' + result.source.commit.slice(0, 8) : '';
-        const text = serializeSnapshot(result, sourceName, viewState);
+        const text = serializeSnapshot(result, sourceName, viewState, undefined, credits);
         downloadBlob(new Blob([text], { type: 'application/json;charset=utf-8' }), `${sanitizeFilename(sourceName)}${commit}.cockpit.json`);
         onClose();
         return;
