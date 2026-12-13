@@ -202,6 +202,7 @@ async function runTests() {
       body: validFormData
     });
     assert.strictEqual(validUploadRes.status, 200, `Valid zip upload should return 200, got ${validUploadRes.status}`);
+    assert.equal(validUploadRes.headers.get('content-encoding'), 'gzip');
     const validData = await validUploadRes.json();
     assert.deepStrictEqual(validData.source, { kind: 'upload' });
     assert.deepStrictEqual(validData.exclusions, [

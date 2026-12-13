@@ -1,10 +1,11 @@
 import { version } from '../../package.json';
+import { compactGraphJson, expandCompactGraph } from '../../core/src/compactGraph';
 import { readGraph } from './graphData';
 import type { GraphData, View } from './types';
 
 export const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
 const EXCERPT_BYTES = 512 * 1024;
-const schemaVersion = { major: 1, minor: 1 };
+const schemaVersion = { major: 1, minor: 2 };
 const utf8 = new TextEncoder();
 
 export type SnapshotSource = { kind: 'github'; url: string; commit: string } | { kind: 'upload'; folder: string };
@@ -159,7 +160,7 @@ export function parseSnapshot(text: string): LoadedSnapshot {
     return invalid('The Cockpit version or creation time is malformed.');
   }
   const source = readSource(value.source);
-  const graph = readSnapshotGraph(value.graph);
+  const graph = readSnapshotGraph(value.schemaVersion.minor === 2 ? expandCompactGraph(value.graph) : value.graph);
   const viewState = readView(value.viewState, graph);
   graph.source = source.kind === 'github' ? source : { kind: 'upload' };
   const credits = readCredits(value.credits);
@@ -214,9 +215,14 @@ export function snapshotName(source: SnapshotSource) {
 export function serializeSnapshot(result: GraphData, folder: string, viewState?: SnapshotView, now = new Date(), credits?: SnapshotCredits): string {
   const { source: liveSource, ...graph } = readGraph(result);
   const source = readSource(liveSource?.kind === 'github' ? liveSource : { kind: 'upload', folder });
-  const text = JSON.stringify({ schemaVersion, cockpitVersion: version, createdAt: now.toISOString(), source, graph, viewState,
-    credits: readCredits(credits) })
-    .replace(/[\u0080-\uffff]/g, unit => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0'));
+  const envelope = { schemaVersion: { ...schemaVersion, minor: 1 }, cockpitVersion: version,
+    createdAt: now.toISOString(), source, viewState, credits: readCredits(credits) };
+  const ascii = (text: string) => text.replace(/[\u0080-\uffff]/g, unit => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0'));
+  let text = ascii(JSON.stringify({ ...envelope, graph }));
+  if (text.length > 8 * 1024 * 1024) {
+    envelope.schemaVersion.minor = schemaVersion.minor;
+    text = ascii(JSON.stringify(envelope).slice(0, -1) + ',"graph":' + compactGraphJson(graph) + '}');
+  }
   checkSize(utf8.encode(text).length);
   return text;
 }

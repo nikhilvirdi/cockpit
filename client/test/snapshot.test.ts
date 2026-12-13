@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 import { version } from '../../package.json';
+import { compactGraphJson, expandCompactGraph } from '../../core/src/compactGraph';
 import { readGraph } from '../src/graphData';
 import { MAX_SNAPSHOT_BYTES, parseSnapshot, readSnapshotFile, readSnapshotResponse, serializeSnapshot } from '../src/snapshot';
 import type { SnapshotView } from '../src/snapshot';
@@ -79,4 +80,32 @@ test('reads gzip snapshots and keeps source credits when sharing a copy', async 
   assert.equal(serializeSnapshot(restored.graph, 'example', restored.viewState, created, restored.credits), data);
   const oversized = gzipSync(Buffer.alloc(MAX_SNAPSHOT_BYTES + 1, 32));
   await assert.rejects(readSnapshotResponse(new Response(oversized), true), /32 MiB/);
+});
+
+test('compact snapshots preserve evidence and reject hostile references', () => {
+  const snapshot = JSON.parse(golden);
+  snapshot.schemaVersion.minor = 2;
+  const graph = snapshot.graph;
+  snapshot.graph = JSON.parse(compactGraphJson(graph));
+  assert.deepEqual(parseSnapshot(JSON.stringify(snapshot)).graph, parseSnapshot(golden).graph);
+  snapshot.graph.data.nodes[0].id = '~zzzzz';
+  assert.throws(() => parseSnapshot(JSON.stringify(snapshot)), /Invalid compact graph/);
+
+  const roundTrip = { functionGraph: { edges: [{ sites: [{ at: site }], evidence: [site] }],
+    unresolved: [{ at: site, evidence: [site], reason: '~! sample ' }] } };
+  assert.deepEqual(expandCompactGraph(JSON.parse(compactGraphJson(roundTrip))), roundTrip);
+  const tooDeep = { encoding: 1, strings: [], data: { nodes: 'node' as unknown } };
+  for (let i = 0; i < 32; i++) tooDeep.data.nodes = [tooDeep.data.nodes];
+  assert.throws(() => expandCompactGraph(tooDeep), /Invalid compact graph/);
+});
+
+test('a large result exports in the compact format without raising the size limit', () => {
+  const graph = parseSnapshot(golden).graph;
+  const reason = 'Compiler diagnostic from a fixture with repeatable content. '.repeat(30);
+  graph.functionGraph = { nodes: [], edges: [], moduleCalls: [], unresolved: [], coverage: 'partial',
+    diagnostics: Array.from({ length: 20_000 }, (_, code) => ({ code, at: site, reason })) };
+  assert.ok(JSON.stringify(graph).length > MAX_SNAPSHOT_BYTES);
+  const compact = serializeSnapshot(graph, 'example', undefined, created);
+  assert.ok(compact.length < 2 * 1024 * 1024);
+  assert.deepEqual(parseSnapshot(compact).graph, graph);
 });

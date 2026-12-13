@@ -4,6 +4,8 @@ const os = require('os');
 const { once } = require('node:events');
 const fs = require('node:fs/promises');
 const path = require('path');
+const { createGzip } = require('node:zlib');
+const { Readable, pipeline } = require('node:stream');
 const multer = require('multer');
 const { analyzeWorkspace, exclusionReport } = require('@cockpit/core');
 const { nativeProvider } = require('./native-runner');
@@ -69,6 +71,14 @@ function validateGitHubUrl(rawUrl) {
 const receiveBundle = upload.single('bundle');
 let active = 0;
 
+function analysisJson(req, res, graph) {
+  const json = JSON.stringify(graph);
+  res.type('json').vary('Accept').vary('Accept-Encoding');
+  if (json.length < 1024 || !req.acceptsEncodings('gzip')) return res.send(json);
+  res.set('Content-Encoding', 'gzip');
+  pipeline(Readable.from([json]), createGzip({ level: 4 }), res, () => {});
+}
+
 async function removeWorkspace(directory) {
   if (!directory) return;
   try {
@@ -120,7 +130,7 @@ function ingest(prefix, acquire) {
       active--;
     }
     if (controller.signal.aborted || res.destroyed) return;
-    return failure ? res.status(failure.status).json({ error: failure.message }) : res.json(graph);
+    return failure ? res.status(failure.status).json({ error: failure.message }) : analysisJson(req, res, graph);
   };
 }
 
