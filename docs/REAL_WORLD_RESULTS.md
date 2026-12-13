@@ -248,7 +248,7 @@ The original pinned SQLAlchemy checkout was reanalyzed through the folder picker
 
 On Guava's cold run, the browser showed acquisition, JS/TS, Java, build and transfer. Git took 4.58 s and workspace analysis 45.05 s. Docker recorded Java create to start in 0.23 s and exit 1 after 40.40 s. The UI said “Java analysis failed. The isolated analyzer exited unsuccessfully. No edges were returned.” Java verified none of its 3,207 files and JavaScript verified both eligible files. The directory inventory contained six nodes and no edges. Node, Docker, and the renderer peaked at 368.6, 720.8, and 115.7 MiB. The previously reported Java timeout is one failure mode. The cold rerun failed before the deadline.
 
-On warm Guava, the Java container exited 137 in 15.07 s and Docker destroyed it. Docker recorded no OOM event. The browser stayed on Java until the stream failed, then showed “network error” and offered retry. Node, Docker, and the renderer peaked at 342.7, 214.1, and 185.0 MiB. There was no final graph event, so there is no warm coverage or edge count for that request. The previous graph remained visible and exported to a 587,126-byte snapshot. The cause of the response interruption remains unresolved.
+On warm Guava, the Java container exited 137 in 15.07 s and Docker destroyed it. Docker recorded no OOM event. The browser stayed on Java until the stream failed, then showed “network error” and offered retry. Node, Docker, and the renderer peaked at 342.7, 214.1, and 185.0 MiB. There was no final graph event, so there is no warm coverage or edge count for that request. The previous graph remained visible and exported to a 587,126-byte snapshot. The [Guava stream follow-up](#guava-stream-follow-up) found Windows standby during the request.
 
 The separate Guava cancellation check loaded the completed cold graph from its snapshot, started a real GitHub analysis, waited for the Java stage and the live analyzer container, then clicked Cancel. Chromium recorded `net::ERR_ABORTED`. All six node IDs and the edge set stayed the same. Docker no longer listed `cockpit-native-30b2fe8d-6d30-4122-819d-9b2037ae3ada`, and the request workspaces `cockpit-repo-cxVqFz` and `cockpit-native-5hGUYd` were gone. This was a separate request from the warm network failure.
 
@@ -313,10 +313,41 @@ The reference checks used the same earlier scope. Madge 8.0.0 ran from the pinne
 
 The compact encoding kept the existing excerpt budgets. The retained text still matched the pinned checkouts. Exporting NestJS now works, while most of its evidence still consists of source locations.
 
+### Guava stream follow-up
+
+On 14 December 2026, I aligned the original browser run with the Windows Kernel-Power log and Docker Desktop logs. Times in this timeline use India Standard Time on 13 December.
+
+| Time | Evidence |
+|---|---|
+| 23:46:32.754 | The original warm browser request started. |
+| 23:46:53.448 | Windows entered Modern Standby. Event 506 names the lid as the reason. |
+| 23:46:57.330 | The Docker daemon recorded Java exit 137. The VM log shows the Docker attach stream closing around the same time. |
+| 23:46:59.661 | Windows recorded network disconnection in standby, event 172. |
+| 23:48:15.090 | Windows recorded restored connectivity and started exiting standby. |
+| About 23:48:17 | Chromium reported “network error”. The warm request kept the prior graph and had no final result event. |
+
+The historical failure aligns with host standby while the request was open. The original run has no socket-level trace, so the exact TCP close reason cannot be recovered. Exit 137 alone cannot explain a missing result. In fresh Chromium runs at the same Guava commit, Java exceeded the 45 s analyzer deadline on each attempt and returned a coverage failure inside a complete graph response. HTTP finished cleanly and the browser reader reached the end of the response. The cold run settled in 69.82 s, and two warm runs settled in 69.16 and 66.51 s. All showed six overview nodes, two verified JavaScript files, and zero of 3,207 Java files verified.
+
+I reproduced the same visible error during another warm Guava run by resetting only the test browser's TCP connection through a loopback proxy. The Java container was running when the connection dropped. These timestamps are relative to that reset.
+
+| Offset | Trace |
+|---:|---|
+| 2 ms | Node recorded response `close` with `writableFinished: false`. The terminal graph record had never been sent. |
+| 3 ms | The request's abort signal fired in the workspace analysis. |
+| 17 ms | Chromium's stream reader threw `TypeError: network error`. The UI retained the previous graph and offered Retry analysis. |
+| 22 ms | Chromium reported `net::ERR_CONNECTION_RESET`. |
+| 26 ms | The gzip pipeline reported `ERR_STREAM_PREMATURE_CLOSE` after the socket had closed. |
+| 373 ms | Docker destroyed the canceled Java container. |
+| 1,907 ms | The harness confirmed the same graph node IDs and edges, an absent container, and removal of both workspaces. |
+
+The reproduced failure starts at the connection. Gzip sees the close after the fact. The application already preserves the previous graph, cancels abandoned work, and offers retry. This follow-up leaves the Cockpit code and Windows power settings intact.
+
+Retry analysis completed the next warm request in 67.22 s. A separate click on Cancel while Java was running produced a browser `AbortError`, preserved the graph, and removed that request's container and both workspaces. The six-repository golden corpus passed with unchanged counts and coverage assertions.
+
 ### Remaining issues and follow-up artifacts
 
 1. **Native coverage.** Prometheus still verifies 15 of 784 Go files in the pinned offline capture. SQLAlchemy and Guava need a new measured run under the retained analyzer limits. This blocks a broad native graph demo.
-2. **Interrupted analysis stream.** Warm Guava lost its response after Java had already exited. The retained graph and retry action limited the disruption. The connection failure still needs a reproduction that identifies the fault.
+2. **Host standby interrupts active requests.** The original warm Guava request crossed a Windows standby and network disconnection. The retained graph and retry action limited the disruption.
 3. **Large result memory.** The compact NestJS transfer parses faster and fits the snapshot cap. Warm replay still peaked at 301.2 MiB of JS heap, roughly 103 MiB above the plain replay. The live observer sampled about 1.73 GiB of server RSS. This matters on memory-constrained devices.
 4. **Curl analysis time and missing context.** Sequential providers accounted for almost all of the analyzer wall time, including a Python timeout. The database recovered thousands of calls. Default fallback still has no call edges, and the UI's compilation guidance assumes familiarity with the build system.
 
