@@ -1,0 +1,169 @@
+import { version } from '../../package.json';
+import { readGraph } from './graphData';
+import type { GraphData, View } from './types';
+
+export const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
+const EXCERPT_BYTES = 512 * 1024;
+const schemaVersion = { major: 1, minor: 1 };
+const utf8 = new TextEncoder();
+
+export type SnapshotSource = { kind: 'github'; url: string; commit: string } | { kind: 'upload'; folder: string };
+export interface SnapshotView {
+  mode: View;
+  focusedNode?: string;
+  expandedFolders: string[];
+}
+
+export interface SnapshotMetadata {
+  source: SnapshotSource;
+  createdAt: string;
+}
+
+export interface LoadedSnapshot extends SnapshotMetadata {
+  graph: GraphData;
+  viewState?: SnapshotView;
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+const integer = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+function hasControl(value: string): boolean {
+  for (let i = 0; i < value.length; i++) if (value.charCodeAt(i) < 32) return true;
+  return false;
+}
+
+const pathName = (value: unknown): value is string => typeof value === 'string' && value.length <= 4096
+  && !hasControl(value) && !value.includes('\\') && !/^[a-z]:/i.test(value)
+  && value.split('/').every(part => part && part !== '.' && part !== '..');
+const folderName = (value: unknown): value is string => pathName(value) && !value.includes('/');
+
+function invalid(detail: string): never {
+  throw new Error(`Invalid Cockpit snapshot. ${detail}`);
+}
+
+function readSource(value: unknown): SnapshotSource {
+  if (record(value)) {
+    if (value.kind === 'upload' && folderName(value.folder)) return { kind: 'upload', folder: value.folder };
+    if (value.kind === 'github' && typeof value.url === 'string' && typeof value.commit === 'string'
+      && /^https:\/\/github\.com\/[a-z\d_][\w.-]*\/[a-z\d_][\w.-]*$/i.test(value.url)
+      && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value.commit)) {
+      return { kind: 'github', url: value.url, commit: value.commit };
+    }
+  }
+  return invalid('The source must name a GitHub revision or a local folder.');
+}
+
+function rangeCoordinates(parts: unknown[]): boolean {
+  if (parts.length !== 5) return false;
+  const [file, startLine, startColumn, endLine, endColumn] = parts;
+  return pathName(file) && integer(startLine) && integer(startColumn) && integer(endLine) && integer(endColumn)
+    && (endLine > startLine || endLine === startLine && endColumn >= startColumn);
+}
+
+// Live responses allow partial recovery. Snapshots must match the normalized graph without losing data.
+function matchesGraph(value: unknown, normalized: unknown): boolean {
+  if (Array.isArray(normalized)) return Array.isArray(value) && normalized.length === value.length
+    && normalized.every((entry, i) => matchesGraph(value[i], entry));
+  if (record(normalized)) {
+    if (!record(value)) return false;
+    if (Object.hasOwn(normalized, 'startLine')) {
+      if (Object.keys(normalized).length !== 5 || !rangeCoordinates([normalized.file, normalized.startLine,
+        normalized.startColumn, normalized.endLine, normalized.endColumn])) return false;
+    }
+    return Object.keys(value).every(key => Object.hasOwn(normalized, key) && matchesGraph(value[key], normalized[key]))
+      && Object.keys(normalized).every(key => normalized[key] === undefined || Object.hasOwn(value, key));
+  }
+  return value === normalized;
+}
+
+function readSnapshotGraph(value: unknown): GraphData {
+  if (!record(value) || Object.hasOwn(value, 'source')) return invalid('The graph is missing or malformed.');
+  let graph: GraphData;
+  try { graph = readGraph(value); }
+  catch { return invalid('The graph is missing or malformed.'); }
+  if (!matchesGraph(value, graph) || graph.nodes.some(node => !pathName(node.path) || hasControl(node.id))
+    || graph.edges.some(edge => edge.configurations?.some(file => !pathName(file)))
+    || graph.functionGraph?.nodes.some(node => !pathName(node.file) || hasControl(node.id))
+    || graph.symbolUsage.some(item => !pathName(item.fromFile) || !pathName(item.usedInFile))
+    || graph.languageCoverage?.some(item => item.root !== '.' && !pathName(item.root))) {
+    return invalid('The graph contains invalid nodes, edges, coverage, or evidence.');
+  }
+  if (graph.sourceExcerpts) {
+    let bytes = 2;
+    for (const [key, excerpt] of Object.entries(graph.sourceExcerpts)) {
+      let coordinates: unknown;
+      try { coordinates = JSON.parse(key); }
+      catch { return invalid('An excerpt has an invalid source range.'); }
+      if (!Array.isArray(coordinates) || !rangeCoordinates(coordinates) || excerpt.length > 481) {
+        return invalid('An excerpt has an invalid source range or length.');
+      }
+      bytes += utf8.encode(JSON.stringify(key)).length + utf8.encode(JSON.stringify(excerpt)).length + 2;
+      if (bytes > EXCERPT_BYTES) return invalid('The source excerpts exceed 512 KiB.');
+    }
+  }
+  return graph;
+}
+
+function readView(value: unknown, graph: GraphData): SnapshotView | undefined {
+  if (value === undefined) return;
+  if (!record(value) || value.mode !== 'overview' && value.mode !== 'files' && value.mode !== 'functions'
+    || !Array.isArray(value.expandedFolders) || value.expandedFolders.length > 5000 || !value.expandedFolders.every(pathName)) {
+    return invalid('The saved view is malformed.');
+  }
+  const { mode, focusedNode, expandedFolders } = value;
+  const nodes = mode === 'functions' ? graph.functionGraph?.nodes : graph.nodes;
+  if (focusedNode !== undefined && (typeof focusedNode !== 'string' || !nodes?.some(node => node.id === focusedNode))) {
+    return invalid('The saved focus is missing from the graph.');
+  }
+  return { mode, ...(focusedNode !== undefined && { focusedNode }), expandedFolders: [...new Set(expandedFolders)] };
+}
+
+function checkSize(bytes: number) {
+  if (bytes > MAX_SNAPSHOT_BYTES) throw new Error('Cockpit snapshots are limited to 32 MiB.');
+}
+
+export function parseSnapshot(text: string): LoadedSnapshot {
+  checkSize(utf8.encode(text).length);
+  let value: unknown;
+  try { value = JSON.parse(text); }
+  catch { return invalid('The file is not valid JSON.'); }
+  if (!record(value) || !record(value.schemaVersion) || !integer(value.schemaVersion.major) || !integer(value.schemaVersion.minor)) {
+    return invalid('The schema version is missing or malformed.');
+  }
+  if (value.schemaVersion.major !== schemaVersion.major) {
+    throw new Error(`Snapshot major version ${value.schemaVersion.major} is unsupported. This Cockpit reads major version ${schemaVersion.major}.`);
+  }
+  if (value.schemaVersion.minor > schemaVersion.minor) throw new Error('This snapshot requires a newer version of Cockpit.');
+  const { createdAt, cockpitVersion } = value;
+  if (typeof cockpitVersion !== 'string' || !/^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.test(cockpitVersion)
+    || typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt)) || new Date(createdAt).toISOString() !== createdAt) {
+    return invalid('The Cockpit version or creation time is malformed.');
+  }
+  const source = readSource(value.source);
+  const graph = readSnapshotGraph(value.graph);
+  const viewState = readView(value.viewState, graph);
+  graph.source = source.kind === 'github' ? source : { kind: 'upload' };
+  return { graph, source, createdAt, viewState };
+}
+
+export async function readSnapshotFile(file: Blob): Promise<LoadedSnapshot> {
+  checkSize(file.size);
+  let text: string;
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()); }
+  catch { return invalid('The file must use UTF-8.'); }
+  return parseSnapshot(text);
+}
+
+export function snapshotName(source: SnapshotSource) {
+  return source.kind === 'github' ? source.url.split('/').at(-1)! : source.folder;
+}
+
+export function serializeSnapshot(result: GraphData, folder: string, viewState?: SnapshotView, now = new Date()): string {
+  const { source: liveSource, ...graph } = readGraph(result);
+  const source = readSource(liveSource?.kind === 'github' ? liveSource : { kind: 'upload', folder });
+  const text = JSON.stringify({ schemaVersion, cockpitVersion: version, createdAt: now.toISOString(), source, graph, viewState });
+  checkSize(utf8.encode(text).length);
+  return text;
+}

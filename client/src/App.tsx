@@ -20,6 +20,7 @@ import { queryProjection } from './queryProjection';
 import { topFanIn } from './orientation';
 import { applyTheme, getStoredTheme, type Theme } from './theme';
 import { isTestPath } from './testFiles';
+import { readSnapshotFile, snapshotName, type LoadedSnapshot, type SnapshotMetadata } from './snapshot';
 import readme from '../../README.md?raw';
 import './App.css';
 
@@ -39,6 +40,7 @@ const languageTiers = new Map([...tierSection.matchAll(/^\| ([^|]+) \| (Stable|E
 const analysisMessage = {
   github: 'Cloning and analyzing repository…',
   folder: 'Analyzing local folder…',
+  snapshot: 'Loading snapshot…',
 };
 const resultLimit = 40;
 
@@ -48,10 +50,12 @@ interface Exploration {
   depth: number;
 }
 
+type LoadMode = InputMode | 'snapshot';
+
 interface AnalysisRequest {
-  mode: InputMode;
+  mode: LoadMode;
   label: string;
-  run: (signal: AbortSignal) => Promise<GraphData>;
+  run: (signal: AbortSignal) => Promise<GraphData | LoadedSnapshot>;
 }
 
 const overview: Exploration = { selection: null, depth: 1 };
@@ -59,6 +63,7 @@ const overview: Exploration = { selection: null, depth: 1 };
 export default function App() {
   const cyRef = useRef<Core | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const snapshotInput = useRef<HTMLInputElement>(null);
   const [theme, setTheme] = useState<Theme>(getStoredTheme);
   const [inputMode, setInputMode] = useState<InputMode>('github');
   const nextRequestId = useRef(0);
@@ -66,7 +71,8 @@ export default function App() {
   const pickingFolder = useRef(false);
   const [graph, setGraph] = useState<GraphData | null>(null);
   const [sourceName, setSourceName] = useState('');
-  const [loading, setLoading] = useState<InputMode>();
+  const [loading, setLoading] = useState<LoadMode>();
+  const [snapshot, setSnapshot] = useState<SnapshotMetadata>();
   const [choosingFolder, setChoosingFolder] = useState(false);
   const [interruption, setInterruption] = useState<{ message: string; request: AnalysisRequest; canceled?: boolean }>();
   const [view, setView] = useState<View>('overview');
@@ -442,21 +448,26 @@ export default function App() {
     try {
       const result = await request.run(controller.signal);
       if (activeRequest.current?.id !== id) return;
-      setGraph(result);
+      const imported = 'graph' in result ? result : undefined;
+      const loaded = 'graph' in result ? result.graph : result;
+      setGraph(loaded);
       closeQuery();
       setGraphVersion(id);
-      setSourceName(request.label);
-      setView('overview');
+      setSourceName(imported ? snapshotName(imported.source) : request.label);
+      setSnapshot(imported && { source: imported.source, createdAt: imported.createdAt });
+      setView(imported?.viewState?.mode ?? 'overview');
       changeScope(repositoryScope);
       setFileState(overview);
       setFunctionState(overview);
       setFunctionFile(undefined);
       setQuery('');
       setCycle('');
+      if (imported) restoreSnapshotView(imported);
     } catch (failure) {
       if (activeRequest.current?.id !== id) return;
       const message = failure instanceof Error ? failure.message
-        : request.mode === 'github' ? 'The repository could not be analyzed.' : 'The folder could not be analyzed.';
+        : request.mode === 'snapshot' ? 'The snapshot could not be loaded.'
+          : request.mode === 'github' ? 'The repository could not be analyzed.' : 'The folder could not be analyzed.';
       setInterruption({ request, message });
     } finally {
       if (activeRequest.current?.id === id) {
@@ -466,13 +477,33 @@ export default function App() {
     }
   }
 
+  function restoreSnapshotView(imported: LoadedSnapshot) {
+    setHideTests(false);
+    const saved = imported.viewState;
+    if (!saved) return;
+    const tree = directoryTree(indexGraphs(imported.graph).files, false);
+    const paths = new Set(saved.expandedFolders);
+    const scope = { expanded: new Set([...tree.folders].filter(([, directory]) => paths.has(directory.path)).map(([id]) => id)) };
+    const id = saved.focusedNode;
+    const focus = id ? { ...overview, focus: id, selection: { kind: 'node' as const, id } } : overview;
+    setDirectoryScope(saved.mode === 'overview' && id ? revealDirectoryFile(tree, scope, id) ?? scope : scope);
+    if (saved.mode === 'functions') setFunctionState(focus);
+    else setFileState(focus);
+  }
+
+  function importChanged(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (file) void runAnalysis({ mode: 'snapshot', label: file.name, run: () => readSnapshotFile(file) });
+  }
+
   function cancelAnalysis() {
     const active = activeRequest.current;
     if (!active) return;
     activeRequest.current = undefined;
     active.controller.abort();
     setLoading(undefined);
-    setInterruption({ message: 'Analysis canceled.', request: active.request, canceled: true });
+    setInterruption({ message: active.request.mode === 'snapshot' ? 'Snapshot loading canceled.' : 'Analysis canceled.', request: active.request, canceled: true });
   }
 
   function analyzeGithub(url: string) {
@@ -577,10 +608,14 @@ export default function App() {
         element?.setAttribute('webkitdirectory', '');
       }} type="file" multiple hidden
         aria-label="Select a local project folder" onChange={folderChanged} />
+      <input ref={snapshotInput} type="file" hidden accept=".json,application/json"
+        aria-label="Select a Cockpit snapshot" onChange={importChanged} />
       {interruption && <div className={'error-notice' + (interruption.canceled ? ' canceled' : '')} role={interruption.canceled ? 'status' : 'alert'}>
         <span>{interruption.message}</span>
         <div className="analysis-notice-actions">
-          <button type="button" className="quiet-button" disabled={choosingFolder} onClick={() => void runAnalysis(interruption.request)}>Retry analysis</button>
+          <button type="button" className="quiet-button" disabled={choosingFolder} onClick={() => void runAnalysis(interruption.request)}>
+            {interruption.request.mode === 'snapshot' ? 'Retry snapshot' : 'Retry analysis'}
+          </button>
           <button type="button" className="quiet-button" onClick={() => setInterruption(undefined)} aria-label="Dismiss analysis message">×</button>
         </div>
       </div>}
@@ -594,6 +629,7 @@ export default function App() {
           onInputMode={setInputMode}
           onAnalyze={analyzeGithub}
           onFolder={pickFolder}
+          onImport={() => snapshotInput.current?.click()}
           view={view}
           onView={toggleView}
           search={query}
@@ -618,6 +654,10 @@ export default function App() {
         />
         <main className="graph-workspace" aria-label={title}>
           <h1 className="sr-only">{title}</h1>
+          {snapshot && <p className="graph-message snapshot-banner" role="status">
+            Loaded from a snapshot. Created {new Date(snapshot.createdAt).toLocaleString()}.
+            {snapshot.source.kind === 'github' && <> Commit <code title={snapshot.source.commit}>{snapshot.source.commit.slice(0, 12)}</code>.</>}
+          </p>}
 
           {!!graph?.exclusions?.length && <div className="coverage">
             <details>
@@ -745,13 +785,18 @@ export default function App() {
           callsForEdge={callsForEdge} functions={indexed.functions}
           moduleCalls={view !== 'functions' && selectedNode ? indexed.moduleCallsByFile.get(selectedNode.id) ?? [] : []} />}
       </div>
-      {isExportOpen && (
+      {isExportOpen && graph && (
         <ExportPopover
           cy={cyRef.current}
           graph={index}
           appTheme={theme}
           sourceName={sourceName}
           view={view === 'functions' ? 'functions' : 'files'}
+          result={graph}
+          viewState={{ mode: view, focusedNode: state.focus, expandedFolders: [...directoryScope.expanded].flatMap(id => {
+            const folder = directories.folders.get(id);
+            return folder ? [folder.path] : [];
+          }) }}
           onClose={() => setIsExportOpen(false)}
         />
       )}

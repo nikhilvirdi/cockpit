@@ -14,6 +14,7 @@ interface Props {
   onInputMode: (mode: InputMode) => void;
   onAnalyze: (url: string) => void;
   onFolder: () => void;
+  onImport: () => void;
   view: View;
   onView: (view: View) => void;
   search: string;
@@ -37,7 +38,7 @@ interface Props {
 }
 
 export default function Sidebar({
-  theme, onToggleTheme, onSelectTheme, inputMode, loading, onInputMode, onAnalyze, onFolder,
+  theme, onToggleTheme, onSelectTheme, inputMode, loading, onInputMode, onAnalyze, onFolder, onImport,
   view, onView, search, onSearch, results, moreResults, onFocus,
   cycles, cycle, onCycle, onZoomIn, onZoomOut, onFit, onResetLayout,
   hasGraph, onOpenExport, hideTests, onToggleHideTests, orientation, onFindPath,
@@ -77,6 +78,7 @@ export default function Sidebar({
           {inputMode === 'folder' && (
             <button className="primary-button" type="button" disabled={loading} onClick={onFolder}>Select folder</button>
           )}
+          <button type="button" className="quiet-button" disabled={loading} onClick={onImport}>Import snapshot</button>
         </div>
       </div>
 

@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "test": "tsx --test test/graphView.test.ts test/graphExport.test.ts test/languageColors.test.ts test/testFiles.test.ts test/themeIcons.test.ts test/sourceHighlighting.test.ts",
+    "test": "tsx --test test/graphView.test.ts test/graphExport.test.ts test/languageColors.test.ts test/testFiles.test.ts test/themeIcons.test.ts test/sourceHighlighting.test.ts test/snapshot.test.ts",
     "test:browser": "node --test test/explorer.test.mjs",
     "preview": "vite preview"
   },

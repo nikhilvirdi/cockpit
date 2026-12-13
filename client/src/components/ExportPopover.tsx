@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Core } from 'cytoscape';
-import { exportGraph, type ExportOptions } from '../graphExport.ts';
+import { downloadBlob, exportGraph, sanitizeFilename, type ExportOptions } from '../graphExport.ts';
 import type { GraphIndex } from '../graphView';
+import { serializeSnapshot, type SnapshotView } from '../snapshot';
 import type { Theme } from '../theme.ts';
+import type { GraphData } from '../types';
 
 interface Props {
   cy: Core | null;
@@ -10,11 +12,13 @@ interface Props {
   appTheme: Theme;
   sourceName: string;
   view: 'files' | 'functions';
+  result: GraphData;
+  viewState: SnapshotView;
   onClose: () => void;
 }
 
-export default function ExportPopover({ cy, graph, appTheme, sourceName, view, onClose }: Props) {
-  const [format, setFormat] = useState<'svg' | 'png'>('svg');
+export default function ExportPopover({ cy, graph, appTheme, sourceName, view, result, viewState, onClose }: Props) {
+  const [format, setFormat] = useState<'svg' | 'png' | 'snapshot'>('svg');
   const [theme, setTheme] = useState<Theme>(appTheme);
   const [background, setBackground] = useState<'solid' | 'transparent'>('solid');
   const [scope, setScope] = useState<'entire' | 'focused'>('entire');
@@ -47,19 +51,20 @@ export default function ExportPopover({ cy, graph, appTheme, sourceName, view, o
   }, [onClose]);
 
   async function handleDownload() {
-    if (busy || !graph.nodes.length || (scope === 'focused' && !cy)) return;
+    if (busy || format !== 'snapshot' && (!graph.nodes.length || scope === 'focused' && !cy)) return;
     const controller = new AbortController();
     exportController.current = controller;
     setBusy(true);
     setError('');
-    const options: ExportOptions = {
-      format,
-      theme,
-      background,
-      scope,
-      scale,
-    };
     try {
+      if (format === 'snapshot') {
+        const commit = result.source?.kind === 'github' ? '-' + result.source.commit.slice(0, 8) : '';
+        const text = serializeSnapshot(result, sourceName, viewState);
+        downloadBlob(new Blob([text], { type: 'application/json;charset=utf-8' }), `${sanitizeFilename(sourceName)}${commit}.cockpit.json`);
+        onClose();
+        return;
+      }
+      const options: ExportOptions = { format, theme, background, scope, scale };
       const allOnCanvas = cy && cy.nodes().length === graph.nodes.length && cy.edges().length === graph.edges.length
         && cy.nodes().every(node => graph.byId.has(node.data('canonicalId')))
         && cy.edges().every(edge => graph.byEdge.has(edge.data('canonicalId')));
@@ -94,9 +99,11 @@ export default function ExportPopover({ cy, graph, appTheme, sourceName, view, o
             <div className="segmented">
               <button type="button" aria-pressed={format === 'svg'} onClick={() => setFormat('svg')}>SVG</button>
               <button type="button" aria-pressed={format === 'png'} onClick={() => setFormat('png')}>PNG</button>
+              <button type="button" aria-pressed={format === 'snapshot'} onClick={() => setFormat('snapshot')}>Snapshot JSON</button>
             </div>
           </div>
 
+          {format !== 'snapshot' && <>
           <div className="export-field">
             <span className="field-label">Theme</span>
             <div className="segmented">
@@ -131,14 +138,15 @@ export default function ExportPopover({ cy, graph, appTheme, sourceName, view, o
               </div>
             </div>
           )}
+          </>}
 
           <button
             type="button"
             className="primary-button export-download-button"
-            disabled={busy || !graph.nodes.length || (scope === 'focused' && !cy)}
+            disabled={busy || format !== 'snapshot' && (!graph.nodes.length || scope === 'focused' && !cy)}
             onClick={handleDownload}
           >
-            {busy ? 'Exporting…' : `Download ${format.toUpperCase()}`}
+            {busy ? 'Exporting…' : format === 'snapshot' ? 'Download snapshot' : `Download ${format.toUpperCase()}`}
           </button>
         </div>
       </div>

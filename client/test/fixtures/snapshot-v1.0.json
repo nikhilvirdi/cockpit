@@ -1,0 +1,19 @@
+{
+  "schemaVersion": { "major": 1, "minor": 0 },
+  "cockpitVersion": "0.1.0",
+  "createdAt": "2026-12-13T00:00:00.000Z",
+  "source": { "kind": "github", "url": "https://github.com/cockpit-test/example", "commit": "0123456789abcdef0123456789abcdef01234567" },
+  "graph": {
+    "nodes": [{ "id": "app/main.ts", "path": "app/main.ts" }, { "id": "lib/leaf.ts", "path": "lib/leaf.ts" }],
+    "edges": [{ "from": "app/main.ts", "to": "lib/leaf.ts", "kind": "import", "resolution": "heuristic", "configurations": [],
+      "evidence": [{ "file": "app/main.ts", "startLine": 0, "startColumn": 0, "endLine": 0, "endColumn": 31 }] }],
+    "analysis": { "cycles": [] },
+    "symbolUsage": [],
+    "dependencyIssues": [],
+    "externalImports": [],
+    "languageCoverage": [{ "language": "typescript", "root": ".", "analyzer": "ts-morph", "status": "complete",
+      "filesDiscovered": 2, "filesAnalyzed": 2, "skippedGroups": [], "diagnostics": [] }],
+    "sourceExcerpts": { "[\"app/main.ts\",0,0,0,31]": "<img src=x onerror=\"alert(1)\">" },
+    "exclusions": []
+  }
+}

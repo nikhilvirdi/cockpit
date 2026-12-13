@@ -397,6 +397,50 @@ test('impact follows incoming call edges in Functions view', async t => {
   assert.deepEqual(errors, []);
 });
 
+test('snapshot export restores the graph and view with the analysis API disconnected', async t => {
+  const { page, errors } = await open(t);
+  const golden = JSON.parse(readFileSync(new URL('./fixtures/snapshot-v1.0.json', import.meta.url), 'utf8'));
+  await page.route('**/api/analyze', route => route.fulfill({ json: { ...golden.graph, source: golden.source } }));
+  await analyze(page, 'https://github.com/cockpit-test/example', true);
+  await search(page, 'app/main.ts');
+  await page.getByRole('complementary', { name: 'File inspector' }).waitFor();
+  await page.getByRole('button', { name: 'Export…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Export graph' });
+  await dialog.getByRole('button', { name: 'Snapshot JSON' }).click();
+  const downloading = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Download snapshot' }).click();
+  const download = await downloading;
+  assert.equal(download.suggestedFilename(), 'example-01234567.cockpit.json');
+  const bytes = await readFile(await download.path());
+  const saved = JSON.parse(bytes.toString());
+  assert.deepEqual(saved.viewState, { mode: 'overview', focusedNode: 'app/main.ts', expandedFolders: ['app'] });
+  assert.equal(saved.theme, undefined);
+  await page.unroute('**/api/analyze');
+  let requests = 0;
+  await page.route('**/api/**', route => { requests++; return route.abort(); });
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+
+  const importFile = async buffer => {
+    const choosing = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Import snapshot' }).click();
+    await (await choosing).setFiles({ name: 'snapshot.cockpit.json', mimeType: 'application/json', buffer });
+  };
+  await importFile(bytes);
+  await page.getByText(/Loaded from a snapshot.*Commit 0123456789ab/).waitFor();
+  await page.getByRole('button', { name: 'Overview', pressed: true }).waitFor();
+  await page.getByRole('button', { name: 'Inspect dependency to lib/leaf.ts' }).click();
+  const excerpt = page.locator('.source-excerpt');
+  await excerpt.getByText('<img src=x onerror="alert(1)">', { exact: true }).waitFor();
+  assert.equal(await excerpt.locator('img').count(), 0);
+  const permalink = await page.getByRole('link', { name: 'Open on GitHub' }).first().getAttribute('href');
+  assert.match(permalink, new RegExp(golden.source.commit));
+  await importFile(Buffer.from(JSON.stringify({ ...saved, schemaVersion: { major: 99, minor: 0 } })));
+  await page.getByRole('alert').getByText(/major version 99 is unsupported/).waitFor();
+  await page.getByText(/Loaded from a snapshot/).waitFor();
+  assert.equal(requests, 0);
+  assert.deepEqual(errors, []);
+});
+
 test('starts empty, blocks duplicate submissions and retains results through failure and retry', async t => {
   const { page, errors } = await open(t);
   const frame = page.locator('.canvas-frame');
