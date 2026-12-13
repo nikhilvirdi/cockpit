@@ -40,6 +40,12 @@ interface Exploration {
   depth: number;
 }
 
+interface AnalysisRequest {
+  mode: InputMode;
+  label: string;
+  run: (signal: AbortSignal) => Promise<GraphData>;
+}
+
 const overview: Exploration = { selection: null, depth: 1 };
 
 export default function App() {
@@ -47,12 +53,14 @@ export default function App() {
   const input = useRef<HTMLInputElement>(null);
   const [theme, setTheme] = useState<Theme>(getStoredTheme);
   const [inputMode, setInputMode] = useState<InputMode>('github');
-  const busy = useRef(false);
+  const nextRequestId = useRef(0);
+  const activeRequest = useRef<{ id: number; request: AnalysisRequest; controller: AbortController } | undefined>(undefined);
+  const pickingFolder = useRef(false);
   const [graph, setGraph] = useState<GraphData | null>(null);
   const [sourceName, setSourceName] = useState('');
   const [loading, setLoading] = useState<InputMode>();
   const [choosingFolder, setChoosingFolder] = useState(false);
-  const [error, setError] = useState('');
+  const [interruption, setInterruption] = useState<{ message: string; request: AnalysisRequest; canceled?: boolean }>();
   const [view, setView] = useState<View>('files');
   const [query, setQuery] = useState('');
   const [cycle, setCycle] = useState('');
@@ -66,6 +74,8 @@ export default function App() {
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);
+
+  useEffect(() => () => { activeRequest.current?.controller.abort(); }, []);
 
   const indexed = useMemo(() => indexGraphs(graph ?? emptyGraph), [graph]);
   const index = indexed[view];
@@ -273,47 +283,65 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isExportOpen, query, state.selection]);
 
-  async function runAnalysis(mode: InputMode, sourceLabel: string, request: () => Promise<GraphData>) {
-    if (busy.current) return;
-    busy.current = true;
-    setGraph(null);
-    setSourceName(sourceLabel);
-    setLoading(mode);
-    setError('');
-    setView('files');
-    setFileState(overview);
-    setFunctionState(overview);
-    setFunctionFile(undefined);
-    setQuery('');
-    setCycle('');
+  async function runAnalysis(request: AnalysisRequest) {
+    if (activeRequest.current || pickingFolder.current) return;
+    const id = ++nextRequestId.current;
+    const controller = new AbortController();
+    activeRequest.current = { id, request, controller };
+    setLoading(request.mode);
+    setInterruption(undefined);
     try {
-      setGraph(await request());
+      const result = await request.run(controller.signal);
+      if (activeRequest.current?.id !== id) return;
+      setGraph(result);
+      setSourceName(request.label);
+      setView('files');
+      setFileState(overview);
+      setFunctionState(overview);
+      setFunctionFile(undefined);
+      setQuery('');
+      setCycle('');
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message
-        : mode === 'github' ? 'The repository could not be analyzed.' : 'The folder could not be analyzed.');
+      if (activeRequest.current?.id !== id) return;
+      const message = failure instanceof Error ? failure.message
+        : request.mode === 'github' ? 'The repository could not be analyzed.' : 'The folder could not be analyzed.';
+      setInterruption({ request, message });
     } finally {
-      busy.current = false;
-      setLoading(undefined);
+      if (activeRequest.current?.id === id) {
+        activeRequest.current = undefined;
+        setLoading(undefined);
+      }
     }
+  }
+
+  function cancelAnalysis() {
+    const active = activeRequest.current;
+    if (!active) return;
+    activeRequest.current = undefined;
+    active.controller.abort();
+    setLoading(undefined);
+    setInterruption({ message: 'Analysis canceled.', request: active.request, canceled: true });
   }
 
   function analyzeGithub(url: string) {
     const segments = url.split('/').filter(Boolean);
     const label = segments[segments.length - 1]?.replace(/\.git$/, '') || 'repository';
-    return runAnalysis('github', label, () => analyze(fetch('/api/analyze', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repoUrl: url }),
-    })));
+    return runAnalysis({ mode: 'github', label, run: signal => analyze(fetch('/api/analyze', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repoUrl: url }), signal,
+    })) });
   }
 
-  async function upload(folder: ScannedFolder, name: string): Promise<GraphData> {
+  async function upload(folder: ScannedFolder, name: string, signal: AbortSignal): Promise<GraphData> {
+    signal.throwIfAborted();
     if (!folder.files.length) {
       const examples = folder.exclusions.flatMap(group => group.examples).slice(0, 5);
       throw new Error('No supported source or configuration files were found.' + (examples.length ? ` Skipped ${examples.join(', ')}.` : ''));
     }
     const { createZipBundle } = await import('./zipBundle');
     const form = new FormData();
-    form.append('bundle', await createZipBundle(folder.files), name + '.zip');
-    const graph = await analyze(fetch('/api/analyze-upload', { method: 'POST', body: form }));
+    form.append('bundle', await createZipBundle(folder.files, signal), name + '.zip');
+    signal.throwIfAborted();
+    const graph = await analyze(fetch('/api/analyze-upload', { method: 'POST', body: form, signal }));
     const exclusions = exclusionReport();
     exclusions.merge(folder.exclusions);
     exclusions.merge(graph.exclusions ?? []);
@@ -321,12 +349,12 @@ export default function App() {
   }
 
   async function pickFolder() {
-    if (busy.current) return;
+    if (activeRequest.current || pickingFolder.current) return;
     const picker = (window as Window & {
       showDirectoryPicker?: (options: { mode: 'read' }) => Promise<FolderHandle>;
     }).showDirectoryPicker;
     if (!picker) return input.current?.click();
-    busy.current = true;
+    pickingFolder.current = true;
     setChoosingFolder(true);
     let folder: FolderHandle;
     try {
@@ -335,24 +363,25 @@ export default function App() {
       if (!(failure instanceof DOMException && failure.name === 'AbortError')) input.current?.click();
       return;
     } finally {
-      busy.current = false;
+      pickingFolder.current = false;
       setChoosingFolder(false);
     }
-    await runAnalysis('folder', folder.name, async () => {
-      const files = await walkDirectoryHandle(folder).catch(() => {
+    await runAnalysis({ mode: 'folder', label: folder.name, run: async signal => {
+      const files = await walkDirectoryHandle(folder, signal).catch(() => {
+        signal.throwIfAborted();
         throw new Error('The selected folder could not be read.');
       });
-      return upload(files, folder.name);
-    });
+      return upload(files, folder.name, signal);
+    } });
   }
 
   function folderChanged(event: ChangeEvent<HTMLInputElement>) {
     const files = event.currentTarget.files;
-    if (!files?.length || busy.current) return;
+    if (!files?.length || activeRequest.current || pickingFolder.current) return;
     const name = files[0].webkitRelativePath.split('/')[0] || 'Local folder';
     const filtered = filterFileList(files);
     event.currentTarget.value = '';
-    void runAnalysis('folder', name, () => upload(filtered, name));
+    void runAnalysis({ mode: 'folder', label: name, run: signal => upload(filtered, name, signal) });
   }
 
   function changeCycle(value: string) {
@@ -387,8 +416,12 @@ export default function App() {
         element?.setAttribute('webkitdirectory', '');
       }} type="file" multiple hidden
         aria-label="Select a local project folder" onChange={folderChanged} />
-      {error && <div className="error-notice" role="alert">
-        <span>{error}</span><button type="button" className="quiet-button" onClick={() => setError('')} aria-label="Dismiss error">×</button>
+      {interruption && <div className={'error-notice' + (interruption.canceled ? ' canceled' : '')} role={interruption.canceled ? 'status' : 'alert'}>
+        <span>{interruption.message}</span>
+        <div className="analysis-notice-actions">
+          <button type="button" className="quiet-button" disabled={choosingFolder} onClick={() => void runAnalysis(interruption.request)}>Retry analysis</button>
+          <button type="button" className="quiet-button" onClick={() => setInterruption(undefined)} aria-label="Dismiss analysis message">×</button>
+        </div>
       </div>}
       <div className="workspace-container">
         <Sidebar
@@ -473,7 +506,7 @@ export default function App() {
           </p>}
 
           <div className="canvas-frame">
-            {loading && <AnalysisLoading message={analysisMessage[loading]} />}
+            {loading && <AnalysisLoading message={analysisMessage[loading]} hasGraph={!!graph} onCancel={cancelAnalysis} />}
             {graph && <Suspense fallback={<div className="layout-status" role="status">Loading graph…</div>}>
               <GraphCanvas
                 cyRef={cyRef}
@@ -525,15 +558,16 @@ export default function App() {
   }
 }
 
-function AnalysisLoading({ message }: { message: string }) {
+function AnalysisLoading({ message, hasGraph, onCancel }: { message: string; hasGraph: boolean; onCancel: () => void }) {
   return (
-    <div className="analysis-loading" role="status">
+    <div className={'analysis-loading' + (hasGraph ? ' has-result' : '')} role="status">
       <span className="sr-only">{message}</span>
       <span aria-hidden="true">
         {Array.from(message, (letter, index) => (
           <span key={index} style={{ animationDelay: index * 32 + 'ms' }}>{letter}</span>
         ))}
       </span>
+      <button type="button" className="quiet-button cancel-analysis" onClick={onCancel}>Cancel analysis</button>
     </div>
   );
 }

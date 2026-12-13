@@ -17,13 +17,14 @@ export interface FolderHandle {
   values(): AsyncIterable<FolderHandle | { kind: 'file'; name: string; getFile(): Promise<File> }>;
 }
 
-export async function walkDirectoryHandle(dirHandle: FolderHandle): Promise<ScannedFolder> {
+export async function walkDirectoryHandle(dirHandle: FolderHandle, signal?: AbortSignal): Promise<ScannedFolder> {
   const files: ScannedFile[] = [];
   const exclusions = exclusionReport();
 
   async function readBuildMetadata(directory: FolderHandle, prefix: string): Promise<boolean> {
     let skipped = false;
     for await (const entry of directory.values()) {
+      signal?.throwIfAborted();
       const relativePath = prefix + entry.name;
       if (entry.kind === 'file' && entry.name === 'compile_commands.json') {
         files.push({ relativePath, file: await entry.getFile() });
@@ -36,6 +37,7 @@ export async function walkDirectoryHandle(dirHandle: FolderHandle): Promise<Scan
 
   async function walk(directory: FolderHandle, prefix: string) {
     for await (const entry of directory.values()) {
+      signal?.throwIfAborted();
       const relativePath = prefix + entry.name;
       if (entry.kind === 'directory') {
         const name = entry.name.toLowerCase();

@@ -92,6 +92,8 @@ The server uses **`yauzl`** to stream ZIP entries into a temporary workspace. It
 
 Every analysis gets its own isolated temporary workspace. Source copies, native analyzer output, and parser artifacts are all scoped to that one analysis and get removed on completion, cancellation, timeout, or failure. The response retains deduplicated source excerpts of up to 480 characters plus a truncation marker, within a 512 KiB budget. Exact source locations remain available when the excerpt budget is reached.
 
+Canceling a browser analysis aborts its HTTP request. The server terminates the JS/TS worker or stops the active Git or Docker subprocess before cleaning up. The browser keeps the last successful graph while work runs and uses a request identifier to ignore late results. Retry reruns the same input.
+
 ### Source Discovery and Configuration
 
 Scan supported source extensions and exclude the usual suspects: generated content, version-control metadata, vendored dependency trees, caches, and binary files. Respect recognized source roots and project configuration where it exists. Don't follow symlinks outside the workspace. Keep a warning around whenever exclusion or missing generated sources make resolution incomplete.

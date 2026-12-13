@@ -59,6 +59,7 @@ function merge(base: AnalyzedGraph, results: NativeGraph[], failedJs: LanguageCo
 }
 export async function analyzeWorkspace(root: string, options: {
   analyzeNative?: NativeProvider; signal?: AbortSignal; initialExclusions?: AnalysisExclusion[];
+  analyzeJavaScript?: (root: string, signal?: AbortSignal) => Promise<AnalyzedGraph>;
 } = {}): Promise<AnalyzedGraph> {
   const workspace = path.resolve(root);
   options.signal?.throwIfAborted();
@@ -78,8 +79,10 @@ export async function analyzeWorkspace(root: string, options: {
   let base: AnalyzedGraph;
   const failedJs: LanguageCoverage[] = [];
   try {
-    base = analyzeDependencyGraph(buildDependencyGraph(workspace), { rootDir: workspace });
+    base = options.analyzeJavaScript ? await options.analyzeJavaScript(workspace, options.signal)
+      : analyzeDependencyGraph(buildDependencyGraph(workspace), { rootDir: workspace });
   } catch (error) {
+    options.signal?.throwIfAborted();
     if (!groups.size) throw error;
     const nodes: GraphNode[] = [];
     for (const file of paths) {
@@ -125,6 +128,7 @@ export async function analyzeWorkspace(root: string, options: {
         : 'The isolated analyzer returned an invalid result.'));
     }
   }
+  options.signal?.throwIfAborted();
   const graph = merge(base, results, failedJs, options.signal);
   const skipped = exclusions.groups();
   return skipped.length ? { ...graph, exclusions: skipped } : graph;

@@ -7,6 +7,7 @@ const path = require('path');
 const multer = require('multer');
 const { analyzeWorkspace, exclusionReport } = require('@cockpit/core');
 const { nativeProvider } = require('./native-runner');
+const { analyzeJavaScript } = require('./javascript-analysis');
 const { createNativeReadiness } = require('./native-health');
 const { cloneRepository } = require('./repository');
 const { extractZip } = require('./archive');
@@ -92,7 +93,7 @@ function ingest(prefix, acquire) {
       controller.signal.throwIfAborted();
       analysisDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-native-'));
       graph = await analyzeWorkspace(target, {
-        analyzeNative: nativeProvider(analysisDir), signal: controller.signal, initialExclusions: exclusions.groups(),
+        analyzeJavaScript, analyzeNative: nativeProvider(analysisDir), signal: controller.signal, initialExclusions: exclusions.groups(),
       });
       graph.source = source;
       graph.sourceExcerpts = await retainSourceExcerpts(target, graph, controller.signal);

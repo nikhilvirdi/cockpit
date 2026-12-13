@@ -125,7 +125,7 @@ async function analyze(page, repo = defaultRepo) {
   return response;
 }
 
-test('starts empty, blocks duplicate submissions and clears old results during analysis', async t => {
+test('starts empty, blocks duplicate submissions and retains results through failure and retry', async t => {
   const { page, errors } = await open(t);
   const frame = page.locator('.canvas-frame');
   const loading = frame.locator('.analysis-loading');
@@ -185,7 +185,9 @@ test('starts empty, blocks duplicate submissions and clears old results during a
   await page.emulateMedia({ reducedMotion: 'reduce' });
   let releaseLocal;
   const localResponse = new Promise(resolve => { releaseLocal = resolve; });
+  let uploads = 0;
   await page.route('**/api/analyze-upload', async route => {
+    if (++uploads === 2) return route.fulfill({ json: { nodes: [{ id: 'retried.ts' }], edges: [] } });
     await localResponse;
     await route.fulfill({ status: 422, json: { error: 'This folder could not be analyzed.' } });
   });
@@ -195,13 +197,18 @@ test('starts empty, blocks duplicate submissions and clears old results during a
   await loading.waitFor();
   assert.equal(await loading.locator('.sr-only').textContent(), 'Analyzing local folder…');
   assert.equal(await loading.evaluate(element => element.getAnimations({ subtree: true }).length), 0);
-  assert.equal(await frame.locator('canvas').count(), 0);
-  assert.equal(await page.getByRole('complementary', { name: 'File inspector' }).count(), 0);
-  assert.equal(await page.getByRole('searchbox').inputValue(), '');
+  assert.deepEqual((await canvasState(page)).nodes.map(node => node.id), ['first.ts']);
+  assert.equal(await page.getByRole('complementary', { name: 'File inspector' }).count(), 1);
+  assert.equal(await page.getByRole('searchbox').inputValue(), 'first.ts');
   releaseLocal();
   await page.getByRole('alert').getByText('This folder could not be analyzed.').waitFor();
   assert.equal(await loading.count(), 0);
-  assert.equal(await frame.locator('canvas').count(), 0);
+  assert.deepEqual((await canvasState(page)).nodes.map(node => node.id), ['first.ts']);
+  await page.getByRole('button', { name: 'Retry analysis' }).click();
+  await page.waitForFunction(() => document.querySelector('.graph-surface')?._cyreg?.cy?.getElementById('node:retried.ts').length);
+  await arranged(page);
+  assert.equal(uploads, 2);
+  assert.equal(await page.getByRole('alert').count(), 0);
 
   await page.unroute('**/api/analyze');
   await page.route('**/api/analyze', route => route.fulfill({ json: { nodes: [{ id: 'next.ts' }], edges: [] } }));
@@ -240,11 +247,53 @@ test('canceling the directory picker keeps the result until a folder is selected
   const loading = page.locator('.analysis-loading');
   await loading.waitFor();
   assert.equal(await loading.locator('.sr-only').textContent(), 'Analyzing local folder…');
-  assert.equal(await page.locator('.canvas-frame canvas').count(), 0);
+  assert.deepEqual((await canvasState(page)).nodes.map(node => node.id), ['previous.ts']);
   await page.evaluate(() => window.finishFolderScan());
   await arranged(page);
   assert.deepEqual((await canvasState(page)).nodes.map(node => node.id), ['selected.ts']);
   assert.equal(await loading.count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('cancel aborts the browser signal and a late response cannot replace its retry', async t => {
+  const { page, errors } = await open(t);
+  let first = true;
+  let retriedUrl;
+  await page.route('**/api/analyze', route => {
+    const id = first ? 'previous.ts' : 'retried.ts';
+    if (!first) retriedUrl = route.request().postDataJSON().repoUrl;
+    first = false;
+    return route.fulfill({ json: { nodes: [{ id }], edges: [] } });
+  });
+  await analyze(page);
+  await arranged(page);
+  await page.evaluate(() => {
+    const fetch = window.fetch.bind(window);
+    window.fetch = (url, options) => {
+      if (url !== '/api/analyze') return fetch(url, options);
+      window.fetch = fetch;
+      window.canceledRunSignal = options.signal;
+      return new Promise(resolve => {
+        window.finishCanceledRun = () => resolve(Response.json({ nodes: [{ id: 'stale.ts' }], edges: [] }));
+      });
+    };
+  });
+  const repo = 'https://github.com/cockpit-test/retry';
+  await page.getByLabel('Repository URL').fill(repo);
+  await page.getByRole('button', { name: 'Analyze repository' }).click();
+  await page.waitForFunction(() => !!window.canceledRunSignal);
+  await page.getByRole('button', { name: 'Cancel analysis' }).click();
+  assert.equal(await page.evaluate(() => window.canceledRunSignal.aborted), true);
+  await page.getByText('Analysis canceled.', { exact: true }).waitFor();
+  assert.deepEqual((await canvasState(page)).nodes.map(node => node.id), ['previous.ts']);
+  await page.getByRole('button', { name: 'Retry analysis' }).click();
+  await page.waitForFunction(() => document.querySelector('.graph-surface')?._cyreg?.cy?.getElementById('node:retried.ts').length);
+  assert.equal(retriedUrl, repo);
+  await page.evaluate(() => {
+    window.finishCanceledRun();
+    return new Promise(resolve => setTimeout(resolve, 100));
+  });
+  assert.deepEqual((await canvasState(page)).nodes.map(node => node.id), ['retried.ts']);
   assert.deepEqual(errors, []);
 });
 

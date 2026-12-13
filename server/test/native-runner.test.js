@@ -1,10 +1,24 @@
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
+const { once } = require('node:events');
 const fs = require('node:fs/promises');
+const { createServer } = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
+const { setTimeout: delay } = require('node:timers/promises');
+const AdmZip = require('adm-zip');
 const { nativeProvider, runAnalyzerContainer } = require('../src/native-runner');
+const { analyzeJavaScript } = require('../src/javascript-analysis');
+
+test('aborting JavaScript analysis terminates its worker', async () => {
+  const controller = new AbortController();
+  const root = path.resolve(__dirname, '../../core/test/fixtures/function-project');
+  const analysis = analyzeJavaScript(root, controller.signal);
+  controller.abort();
+  await assert.rejects(analysis, { name: 'AbortError' });
+});
 
 test('isolated provider is opt-in and reports invalid configuration, missing Docker and cancellation', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-native-test-'));
@@ -83,6 +97,68 @@ test('analyzer failures, cancellations and timeouts terminate their container', 
       else process.env[name] = value;
     }
     await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('an HTTP disconnect removes the live analyzer container and both workspaces', {
+  skip: !process.env.COCKPIT_TEST_DISCONNECT_IMAGE,
+}, async () => {
+  const previous = process.env.COCKPIT_ANALYZER_IMAGE;
+  process.env.COCKPIT_ANALYZER_IMAGE = process.env.COCKPIT_TEST_DISCONNECT_IMAGE;
+  const server = createServer(require('../src/index')).listen(0, '127.0.0.1');
+  const controller = new AbortController();
+  let upload;
+  const exists = file => fs.stat(file).then(() => true, error => {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  });
+  const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' });
+  const containerRows = () => docker('ps', '-a', '--no-trunc', '--filter', 'ancestor=' + process.env.COCKPIT_TEST_DISCONNECT_IMAGE,
+    '--format', '{{.ID}} {{.State}} {{.Mounts}}');
+  try {
+    await once(server, 'listening');
+    const marker = `source-${randomUUID()}.go`;
+    const zip = new AdmZip();
+    zip.addFile(marker, Buffer.from('package main\n'));
+    const form = new FormData();
+    form.set('bundle', new Blob([zip.toBuffer()]), 'fixture.zip');
+    upload = fetch(`http://127.0.0.1:${server.address().port}/api/analyze-upload`, {
+      method: 'POST', body: form, signal: controller.signal,
+    }).catch(error => error);
+    let workspace, analysisDir, container;
+    const startedBy = Date.now() + 15_000;
+    while (!container && Date.now() < startedBy) {
+      const folders = await fs.readdir(os.tmpdir());
+      for (const folder of folders) {
+        const root = path.join(os.tmpdir(), folder);
+        if (folder.startsWith('cockpit-upload-') && await exists(path.join(root, marker))) workspace = root;
+        if (!folder.startsWith('cockpit-native-')) continue;
+        const snapshots = await fs.readdir(root).catch(error => {
+          if (error.code === 'ENOENT') return [];
+          throw error;
+        });
+        for (const snapshot of snapshots) {
+          if (!snapshot.startsWith('snapshot-') || !await exists(path.join(root, snapshot, marker))) continue;
+          analysisDir = root;
+          container = containerRows().split(/\r?\n/).find(row => row.includes(snapshot) && row.includes(' running '))?.split(' ')[0];
+        }
+      }
+      if (!container) await delay(100);
+    }
+    assert.ok(container && workspace && analysisDir, 'The native container and both workspaces were active.');
+    controller.abort();
+    assert.equal((await upload).name, 'AbortError');
+    const removedBy = Date.now() + 8000;
+    while ((await exists(workspace) || await exists(analysisDir)) && Date.now() < removedBy) await delay(50);
+    assert.equal(await exists(workspace), false);
+    assert.equal(await exists(analysisDir), false);
+    assert.ok(!containerRows().includes(container));
+  } finally {
+    controller.abort();
+    await upload;
+    await new Promise(resolve => server.close(resolve));
+    if (previous === undefined) delete process.env.COCKPIT_ANALYZER_IMAGE;
+    else process.env.COCKPIT_ANALYZER_IMAGE = previous;
   }
 });
 
