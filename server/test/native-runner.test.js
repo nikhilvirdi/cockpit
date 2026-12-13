@@ -28,7 +28,7 @@ test('isolated provider is opt-in and reports invalid configuration, missing Doc
   const run = nativeProvider(dir);
   try {
     delete process.env.COCKPIT_ANALYZER_IMAGE;
-    assert.equal(await run(dir, 'go'), undefined);
+    await assert.rejects(run(dir, 'go'), { code: 'image_not_configured' });
     process.env.COCKPIT_ANALYZER_IMAGE = 'unpinned:latest';
     await assert.rejects(run(dir, 'go'), /SHA-256/);
     process.env.COCKPIT_ANALYZER_IMAGE = 'sha256:' + '0'.repeat(64);

@@ -122,7 +122,8 @@ export function readGraph(value: unknown): GraphData {
         if (!object(group) || !number(group.count) || !group.count) return [];
         const reason = skipReasons.find(reason => reason === group.reason);
         return reason ? [{ reason, count: group.count, examples: array(group.examples).filter(string).slice(0, 5) }] : [];
-      }), diagnostics: array(item.diagnostics).filter(string) }] : []);
+      }), diagnostics: array(item.diagnostics).filter(string),
+      ...(string(item.failureCode) && { failureCode: item.failureCode }) }] : []);
   const rawSource = value.source;
   const source: GraphData['source'] = object(rawSource) && rawSource.kind === 'github'
     && typeof rawSource.url === 'string' && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(rawSource.url)

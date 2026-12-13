@@ -60,25 +60,27 @@ Run `npm ci`. Use Node.js 20.19+ on the 20.x line or Node.js 22.12 or later, and
 
 #### Start the development backend
 
-Start Docker with a Linux engine. On Windows, use Docker Desktop in Linux-container mode. The same backend command works on Windows, macOS, and Linux.
+JS/TS analysis needs Node.js and Git for GitHub inputs. The development backend starts without Docker on Windows, macOS, and Linux.
 
 ```sh
 npm run start:server
 ```
 
-The launcher builds core, checks Docker, and builds `cockpit-direct:dev` from this checkout’s trusted `server/analyzers` directory when the image is missing or its source fingerprint changes. It resolves the local image SHA-256 ID, sets `COCKPIT_ANALYZER_IMAGE` for the backend, and checks readiness before listening. Run `npm run dev:client` in a second terminal.
+Run `npm run dev:client` in a second terminal.
+
+For native analysis, start Docker with a Linux engine and run `npm -w @cockpit/server run prepare:native` to build or reuse the trusted development image. Set `COCKPIT_ANALYZER_IMAGE` to the printed `sha256:` ID in the backend environment and start the backend. On Windows, use Docker Desktop in Linux-container mode.
 
 #### Start the production backend
 
-Run `npm run build`, provision a trusted Cockpit analyzer image in the Docker engine used by the server, and set `COCKPIT_ANALYZER_IMAGE` in the service environment to the local `sha256:…` image ID or a locally available `name@sha256:…` digest. Start the service with `npm run start:server:production`. The production command requires a compatible local image and exits before listening if it cannot verify readiness. Image provisioning is an operator responsibility.
+Run `npm run build` and start the service with `npm run start:server:production`. For native analysis, provision a trusted Cockpit analyzer image in the service's Docker engine and set `COCKPIT_ANALYZER_IMAGE` to the local `sha256:…` image ID or a locally available `name@sha256:…` digest. Image provisioning is an operator responsibility.
 
 `npm run build` builds core and the web client. Serve `client/dist` and route `/api` on the same origin to the backend. Analysis accepts two concurrent requests. The defaults are 5,000 entries (`MAX_FILE_COUNT`) and 50 MiB (`MAX_UPLOAD_SIZE`, in bytes). The byte limit applies to both the uploaded ZIP and its expanded contents, and to the Git tree before checkout. ZIP extraction streams one entry at a time and accepts paths up to 64 components deep. Git acquisition defaults to 60 seconds (`GIT_CLONE_TIMEOUT_MS`, in milliseconds) and caps the downloaded pack at twice the configured byte limit.
 
 `npm test` runs the core, server, and client unit suites. Build the app and install Chromium with `npx playwright install chromium` before running `npm run test:browser`. Set `COCKPIT_LIVE_GITHUB=1` for the live GitHub browser test. A pinned, ready analyzer image enables the live native checks through `COCKPIT_TEST_ANALYZER_IMAGE` for server tests and `COCKPIT_ANALYZER_IMAGE` for browser tests.
 
-`GET /api/health` checks HTTP liveness. `GET /api/health/native` returns `200` for a ready native runtime or `503` with a diagnostic code and message. A bounded, cached smoke test runs the image’s built-in fixtures for Python, Go, Java, C, and C++ in isolation. Rebuild existing analyzer images to include the self-test.
+`GET /api/health` checks HTTP liveness. The optional `GET /api/health/native` runs a bounded smoke test for Python, Go, Java, C, and C++ and reports `200` or a `503` diagnostic. Its results are cached. Analysis requests only check the Docker engine and local image when they need a native tool. Concurrent checks share the result. Successful checks are reused for 60 seconds and failed checks for 5 seconds.
 
-Both ingestion routes run the tools for the languages present. If a tool fails during analysis, Cockpit preserves evidence from the other analyzers and reports the affected coverage. Analysis runs offline in a read-only source snapshot with bounded scratch space, output, process count, CPU, memory, and execution time.
+Both ingestion routes discover languages before starting their tools. Native runtime failures include a specific cause in each affected language's coverage, while Cockpit preserves available JS/TS and other analyzer results. Native analysis runs offline in a read-only source snapshot with bounded scratch space, output, process count, CPU, memory, and execution time.
 
 Coverage counts discovered files and files with full analysis for each language. Skipped groups report exclusions, parse or compiler errors, missing compile commands, and unsupported or unverified files, with up to five example paths per group. Coverage is complete when only deliberate exclusions remain, partial when another group is present, and failed when the analyzer produces no results. Partial files may still contribute verified relationships.
 
@@ -93,7 +95,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the result protocol and trust boundar
 
 GitHub acquisition accepts public `https://github.com/owner/repo` URLs. It isolates Git configuration and disables redirects, hooks, filesystem monitors, submodule recursion, Git LFS filters, and credential prompts. Only HTTPS transport is enabled. Checkout and analysis do not run project builds or scripts. URL tests cover rejected hosts, schemes, userinfo, and paths.
 
-Analyzer containers have no network, use a read-only root and source mount, and run as an unprivileged user. Set `ANALYZER_MEMORY_MIB` (default `1024`, with no additional swap), `ANALYZER_CPUS` (default `2`), `ANALYZER_PIDS_LIMIT` (default `128`), and `ANALYZER_TIMEOUT_MS` (default `45000`) in the server environment. The wall-clock deadline triggers forced container removal. Startup readiness uses its own shorter probe deadline. The timeout test inspects these settings and confirms that the container is removed. Behavior during a Docker daemon outage has not been verified.
+Analyzer containers have no network, use a read-only root and source mount, and run as an unprivileged user. Set `ANALYZER_MEMORY_MIB` (default `1024`, with no additional swap), `ANALYZER_CPUS` (default `2`), `ANALYZER_PIDS_LIMIT` (default `128`), and `ANALYZER_TIMEOUT_MS` (default `45000`) in the server environment. The wall-clock deadline triggers forced container removal. The optional native health check uses a shorter probe deadline. The timeout test inspects these settings and confirms that the container is removed. Behavior during a Docker daemon outage has not been verified.
 
 ### Public repository corpus
 

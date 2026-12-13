@@ -7,7 +7,7 @@ const sourceLabel = 'io.cockpit.analyzer.source-sha256';
 
 function validateImage(reference) {
   if (!reference) throw new NativeRuntimeError('image_not_configured',
-    'Configure the Cockpit native analyzer image through COCKPIT_ANALYZER_IMAGE, or run npm run start:server for development.');
+    'Configure the Cockpit native analyzer image through COCKPIT_ANALYZER_IMAGE.');
   if (!pinnedImage.test(reference)) throw new NativeRuntimeError('image_not_pinned',
     'COCKPIT_ANALYZER_IMAGE must identify a trusted local image by its SHA-256 digest or image ID.');
   return reference;
@@ -63,10 +63,30 @@ async function requireLocalImage(reference, command = dockerCommand) {
   await checkDocker(command);
   const image = await inspectImage(reference, command);
   if (!image) throw new NativeRuntimeError('image_missing',
-    'The configured native analyzer image is missing locally. Provision the trusted image or rerun npm run start:server for development.');
+    'The configured native analyzer image is missing locally. Provision the trusted image or run npm -w @cockpit/server run prepare:native.');
   if (image.Os !== 'linux') throw new NativeRuntimeError('image_platform_unsupported',
     'The configured native analyzer image must be a Linux image built for Cockpit.');
   return image;
 }
 
-module.exports = { NativeRuntimeError, sourceLabel, validateImage, dockerCommand, checkDocker, inspectImage, requireLocalImage };
+function createNativeReadiness(check) {
+  let cached;
+  return function readiness(reference) {
+    if (cached && (cached.reference === reference || (cached.image !== undefined && cached.image === reference)) &&
+        Date.now() < cached.expires) return cached.promise;
+    const entry = { reference, expires: Infinity };
+    cached = entry;
+    entry.promise = Promise.resolve().then(() => check(reference)).then(image => {
+      entry.image = image;
+      entry.expires = Date.now() + 60000;
+      return { status: 'ready', image };
+    }, error => {
+      entry.expires = Date.now() + 5000;
+      return error instanceof NativeRuntimeError ? { status: 'unavailable', code: error.code, message: error.message }
+        : { status: 'unavailable', code: 'readiness_failed', message: 'The native analyzer readiness check failed.' };
+    });
+    return entry.promise;
+  };
+}
+
+module.exports = { NativeRuntimeError, sourceLabel, validateImage, dockerCommand, checkDocker, inspectImage, requireLocalImage, createNativeReadiness };

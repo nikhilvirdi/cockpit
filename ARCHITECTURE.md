@@ -66,7 +66,7 @@ The core takes in a validated workspace and analysis options, and returns a dete
 
 #### Server Boundary
 
-The server acquires a workspace, calls the core analysis pipeline, and returns its result. Backend startup requires a trusted, isolated native analyzer image. The server owns temporary workspace cleanup, request cancellation, and limits for the analyzer subprocess.
+The server acquires a workspace, calls the core analysis pipeline, and returns its result. It can start without Docker. Discovery selects the tools, and native requests check the trusted local image before launching the selected analyzers. The server owns temporary workspace cleanup, request cancellation, and limits for the analyzer subprocess.
 
 #### Client Boundary
 
@@ -256,9 +256,9 @@ Where package nodes are involved, cycles get labeled at the right abstraction le
 
 Node.js and Express stay as a thin orchestration server. The native provider uses **`child_process.spawn`** with argument arrays and `shell: false` to run an operator-configured local Docker image pinned by digest or ID. It bounds stdout, stderr, runtime, and concurrent containers and removes the container when analysis is canceled. Native source parsing runs in the container, and core normalizes the response.
 
-`npm run start:server` builds or reuses a local development image based on a fingerprint of the trusted analyzer context and the core protocol and tool versions. It passes the resolved image ID to the backend. `npm run start:server:production` requires the operator to provision and pin a trusted local image. Production startup verifies the image and fails before listening if the runtime is unavailable or incompatible.
+Both backend commands can listen without Docker. For native development, `npm -w @cockpit/server run prepare:native` builds or reuses a local image by fingerprint. Set `COCKPIT_ANALYZER_IMAGE` to the printed image ID. Production native analysis uses a trusted local image provisioned and pinned by the operator.
 
-The native readiness probe checks the Linux Docker engine and executes a bounded smoke test with read-only built-in fixtures and offline container settings. Core validates the smoke results with the same protocol reader used for project analysis. Readiness requests share a cached result for 60 seconds on success and five seconds on failure. Repository analysis runs independently of the readiness cache and reports failures per language.
+The optional native health probe checks the Linux Docker engine and runs a bounded smoke test with read-only, offline fixtures. Core validates the smoke results with the same protocol reader used for project analysis. Native analysis instead uses a cached Docker and image check, then invokes the tool selected by discovery. Both checks reuse a success for 60 seconds or a failure for five seconds. Analysis reports runtime failures through the affected languages' diagnostics and `failureCode`.
 
 #### API Shape
 

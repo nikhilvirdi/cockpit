@@ -19,9 +19,14 @@ export async function testNative() {
         [['source.py', 1, 17, 1, 20], caller, null, 'call', 'Unknown target'],
         [['../escape.py', 0, 0, 0, 1], null, leaf, 'call'], [site, caller, ['source.py', 0, 0, 0, 1], 'call']] })),
     sourceHashes: new Map([['source.py', createHash('sha256').update(content).digest('hex')]]) };
-    const options = { analyzeNative: async () => output };
+    let scriptRuns = 0;
+    const options = { analyzeNative: async () => output, analyzeJavaScript: async () => {
+      scriptRuns++;
+      throw new Error('Native-only analysis must not start JS/TS.');
+    } };
     const graph = await analyzeWorkspace(root, options);
     assert.deepEqual(await analyzeWorkspace(root, options), graph);
+    assert.equal(scriptRuns, 0);
     assert.equal(graph.functionGraph.edges.length, 1);
     assert.equal(graph.functionGraph.edges[0].sites.length, 1);
     assert.equal(graph.functionGraph.edges[0].sites[0].at.startColumn, 28);
@@ -78,6 +83,7 @@ export async function testNative() {
       return output;
     } });
     assert.equal(mixed.languageCoverage!.find(row => row.language === 'go')?.status, 'failed');
+    assert.equal(mixed.languageCoverage!.find(row => row.language === 'go')?.failureCode, 'analyzer_timeout');
     assert.match(mixed.languageCoverage!.find(row => row.language === 'go')!.diagnostics[0], /timed out/);
     assert.equal(mixed.functionGraph.edges.length, 2);
     assert.ok(mixed.edges.some(edge => edge.from === 'main.ts' && edge.to === 'leaf.ts'));

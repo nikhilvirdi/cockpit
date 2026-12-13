@@ -2,7 +2,7 @@ const { spawn, execFile } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { NativeRuntimeError, validateImage, requireLocalImage } = require('./docker-runtime');
+const { NativeRuntimeError, validateImage, requireLocalImage, createNativeReadiness } = require('./docker-runtime');
 const { positiveLimit } = require('./ingestion');
 const { EXCLUDED_DIRECTORIES, isAnalysisInput } = require('@cockpit/core');
 
@@ -11,6 +11,7 @@ const maxStderr = 128 * 1024;
 const maxSnapshotBytes = Number(process.env.MAX_SNAPSHOT_BYTES) || (500 * 1024 * 1024);
 const maxSnapshotEntries = Number(process.env.MAX_SNAPSHOT_ENTRIES) || 200000;
 let running = 0;
+const readyImage = createNativeReadiness(async reference => (await requireLocalImage(validateImage(reference))).Id);
 
 function reserveAnalyzerSlot() {
   if (running >= 2) throw new NativeRuntimeError('analyzer_busy',
@@ -165,9 +166,10 @@ function nativeProvider(outputDir) {
   let attempts = 0;
   return async (root, language, signal) => {
     signal?.throwIfAborted();
-    const image = process.env.COCKPIT_ANALYZER_IMAGE;
-    if (!image) return;
-    validateImage(image);
+    const readiness = await readyImage(process.env.COCKPIT_ANALYZER_IMAGE);
+    signal?.throwIfAborted();
+    if (readiness.status !== 'ready') throw new NativeRuntimeError(readiness.code, readiness.message);
+    const { image } = readiness;
     if (++attempts > 4) throw new NativeRuntimeError('analyzer_limit', 'The workspace reached its native analyzer run limit.');
     if (!path.isAbsolute(root) || !path.isAbsolute(outputDir) || /[,"\r\n]/.test(outputDir)) {
       throw new Error('The workspace path is incompatible with the isolated analyzer mount.');

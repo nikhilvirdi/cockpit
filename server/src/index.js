@@ -8,7 +8,8 @@ const multer = require('multer');
 const { analyzeWorkspace, exclusionReport } = require('@cockpit/core');
 const { nativeProvider } = require('./native-runner');
 const { analyzeJavaScript } = require('./javascript-analysis');
-const { createNativeReadiness } = require('./native-health');
+const { checkNativeReadiness } = require('./native-health');
+const { createNativeReadiness } = require('./docker-runtime');
 const { cloneRepository } = require('./repository');
 const { extractZip } = require('./archive');
 const { IngestionError, ingestionLimits } = require('./ingestion');
@@ -16,7 +17,7 @@ const { retainSourceExcerpts } = require('./source-excerpts');
 
 const app = express();
 const PORT = process.env.PORT || 4000;
-const nativeReadiness = createNativeReadiness();
+const nativeReadiness = createNativeReadiness(checkNativeReadiness);
 
 app.use(cors());
 app.use(express.json());
@@ -91,9 +92,16 @@ function ingest(prefix, acquire) {
       const exclusions = exclusionReport();
       const source = await acquire(req, res, controller.signal, workspace, exclusions.add);
       controller.signal.throwIfAborted();
-      analysisDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-native-'));
+      let runNative;
       graph = await analyzeWorkspace(target, {
-        analyzeJavaScript, analyzeNative: nativeProvider(analysisDir), signal: controller.signal, initialExclusions: exclusions.groups(),
+        analyzeJavaScript, signal: controller.signal, initialExclusions: exclusions.groups(),
+        analyzeNative: async (...args) => {
+          if (!runNative) {
+            analysisDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-native-'));
+            runNative = nativeProvider(analysisDir);
+          }
+          return runNative(...args);
+        },
       });
       graph.source = source;
       graph.sourceExcerpts = await retainSourceExcerpts(target, graph, controller.signal);
@@ -166,12 +174,9 @@ app.use((error, _req, res, next) => {
 });
 
 async function startBackend() {
-  const readiness = await nativeReadiness(process.env.COCKPIT_ANALYZER_IMAGE);
-  if (readiness.status !== 'ready') throw new Error(readiness.message);
-  process.env.COCKPIT_ANALYZER_IMAGE = readiness.image;
   const server = app.listen(PORT);
   await once(server, 'listening');
-  console.log(`Cockpit backend listening on http://localhost:${server.address().port}. Native analyzers are ready.`);
+  console.log(`Cockpit backend listening on http://localhost:${server.address().port}.`);
   return server;
 }
 

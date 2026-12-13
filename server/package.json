@@ -6,6 +6,7 @@
   "scripts": {
     "predev": "npm --workspace=@cockpit/core run build",
     "dev": "node src/dev-start.js",
+    "prepare:native": "npm --workspace=@cockpit/core run build && node src/dev-start.js --prepare-native",
     "start": "node src/index.js",
     "test:corpus": "node scripts/check-corpus.js",
     "test": "node --test test/api.test.js test/native-runner.test.js test/native-startup.test.js test/repository.test.js"

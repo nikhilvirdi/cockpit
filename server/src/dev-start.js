@@ -52,8 +52,11 @@ async function prepareDevelopmentImage(command = dockerCommand, directory = cont
 }
 
 async function main() {
-  if (process.env.NODE_ENV === 'production') throw new Error('Use npm run start:server:production with an explicitly pinned analyzer image.');
-  process.env.COCKPIT_ANALYZER_IMAGE = await prepareDevelopmentImage();
+  if (process.argv.includes('--prepare-native')) {
+    console.log(await prepareDevelopmentImage());
+    return;
+  }
+  if (process.env.NODE_ENV === 'production') throw new Error('Use npm run start:server:production.');
   await require('./index').startBackend();
 }
 

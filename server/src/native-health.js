@@ -41,26 +41,4 @@ async function checkNativeReadiness(reference, command, run = runAnalyzerContain
   return image.Id;
 }
 
-function createNativeReadiness(check = checkNativeReadiness) {
-  let cached;
-  return function readiness(reference) {
-    if (cached && (cached.reference === reference || (cached.image !== undefined && cached.image === reference)) &&
-        Date.now() < cached.expires) {
-      return cached.promise;
-    }
-    const entry = { reference, expires: Infinity };
-    cached = entry;
-    entry.promise = Promise.resolve().then(() => check(reference)).then(image => {
-      entry.image = image;
-      entry.expires = Date.now() + 60000;
-      return { status: 'ready', image };
-    }, error => {
-      entry.expires = Date.now() + 5000;
-      return error instanceof NativeRuntimeError ? { status: 'unavailable', code: error.code, message: error.message }
-        : { status: 'unavailable', code: 'readiness_failed', message: 'The native analyzer readiness check failed.' };
-    });
-    return entry.promise;
-  };
-}
-
-module.exports = { checkNativeReadiness, createNativeReadiness };
+module.exports = { checkNativeReadiness };

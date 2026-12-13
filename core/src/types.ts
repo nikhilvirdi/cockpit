@@ -157,6 +157,7 @@ export interface LanguageCoverage {
   filesAnalyzed: number;
   skippedGroups: { reason: SkipReason; count: number; examples: string[] }[];
   diagnostics: string[];
+  failureCode?: string;
 }
 
 export interface AnalysisOptions {

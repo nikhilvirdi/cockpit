@@ -38,12 +38,13 @@ function rows(value: unknown): unknown[] {
   return value;
 }
 
-export function emptyNative(files: GraphNode[], language: NativeLanguage, message?: string): NativeGraph {
+export function emptyNative(files: GraphNode[], language: NativeLanguage, message?: string, failureCode?: string): NativeGraph {
   const languages = new Set(files.map(node => node.language ?? language));
   if (!languages.size) languages.add(language);
   return { nodes: files, edges: [], dependencyIssues: [], externalImports: [], functions: { nodes: [], edges: [], moduleCalls: [], unresolved: [], diagnostics: [],
-    coverage: 'unavailable' }, coverage: [...languages].sort().map(name => languageCoverage(name, nativeTools[language],
-      files.filter(node => (node.language ?? language) === name).map(node => node.id), new Set(), new Map(), message ? [message] : [], true)) };
+    coverage: 'unavailable' }, coverage: [...languages].sort().map(name => ({ ...languageCoverage(name, nativeTools[language],
+      files.filter(node => (node.language ?? language) === name).map(node => node.id), new Set(), new Map(), message ? [message] : [], true),
+      ...(failureCode && { failureCode }) })) };
 }
 
 export function readNativeResult(bytes: Uint8Array, language: NativeLanguage) {
