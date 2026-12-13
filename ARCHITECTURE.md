@@ -252,6 +252,8 @@ Each edge carries `kind` (`import`, `include`, `package`, or `call`), `resolutio
 
 Clang evidence is conditional on the active settings, including compiler defaults when no matching compilation database exists. Coverage flags that configuration gap. `unresolved` covers unknown imports and unknown or ambiguous calls. These remain in `dependencyIssues` and `functionGraph.unresolved` with their source ranges and do not contribute graph edges or counts. Module initialization calls remain source evidence without a synthetic caller.
 
+If the selected TypeScript project cannot resolve an import, an explicit root `paths` alias may provide a heuristic file edge to an included source file. A matching local alias or a compiler binding to another file takes precedence. An explicitly supplied config stays self-contained. This fallback does not change the compiler's call resolution or source selection.
+
 The core produces consistently ordered nodes, edges, evidence, and diagnostics for identical inputs. That gives reproducible tests, stable UI selection, and room to change the contract later without needing a database.
 
 ### Building the Dependencies

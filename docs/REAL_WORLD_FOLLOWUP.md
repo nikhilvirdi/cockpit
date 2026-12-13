@@ -27,3 +27,55 @@ The offline fixture results were Python 3/3 complete to 2/3 partial, Java 1/2 pa
 The six golden repositories retained their file, dependency, call, and reference counts. Stricter coverage exposes previously hidden gaps. For example, ItsDangerous changes from 15/15 analyzed to 7/15 verified, with eight files containing unresolved imports. The C side of inih has verified source relationships under fallback settings but zero fully verified files, so its file coverage now says failed.
 
 The throughput and dependency availability problems remain open. Increasing memory or time did not recover SQLAlchemy in the stress run. Guava already checks a deadline inside Java, and preserving useful work across host termination requires an explicit bounded partial-result contract. An operator-provisioned read-only Go cache could resolve more Prometheus packages without network access during analysis, at the cost of new dependency provenance and cache maintenance. Neither option was applied in this change.
+
+## TypeScript workspace alias diagnosis
+
+I reproduced the original comparison at NestJS `f4ec6fd9ff3881a2d8cc724b1c99de6be27048d3`. Madge 8.0.0 ran from the checkout with its root `tsconfig.json`, the same `packages` and `integration` scope, Cockpit-selected TypeScript endpoints, and `*.spec.ts` consumers excluded. Madge found 3,396 pairs. Cockpit found 2,964, all shared. Run Madge with the checkout as the working directory because this determines how it interprets the root config's relative aliases.
+
+The old file-edge resolver reads only the importing file's selected config. A trace for each missed pair found a source import or re-export that resolves to Madge's target using the explicit root `paths` declaration and does not resolve under the selected config. All seven alias families match package names in the checkout. For example, `http-adapter.ts` imports `@nestjs/common` and `@nestjs/common/internal`. Its selected `packages/core/tsconfig.build.json` inherits from `packages/tsconfig.build.json`, which does not carry the root alias rules. The `@nestjs/common` package points at generated `index.js`, absent from the clean checkout, while the root alias points to that package's TypeScript source.
+
+| Root `paths` pattern | Missing pairs |
+|---|---:|
+| `@nestjs/common` | 190 |
+| `@nestjs/common/*` | 165 |
+| `@nestjs/core/*` | 41 |
+| `@nestjs/core` | 22 |
+| `@nestjs/websockets/*` | 4 |
+| `@nestjs/microservices` | 3 |
+| `@nestjs/platform-express` | 2 |
+| `@nestjs/websockets` | 2 |
+| `@nestjs/platform-node` | 1 |
+| `@nestjs/microservices/*` | 1 |
+| `@nestjs/platform-socket.io` | 1 |
+| **Total** | **432** |
+
+The overlapping characteristics below describe the same pairs. They are not extra misses.
+
+| Characteristic | Pairs | Interpretation |
+|---|---:|---|
+| Selected package build config with a different `extends` chain | 429 | The build configs extend `packages/tsconfig.build.json`. That chain does not inherit the root workspace aliases. |
+| Standalone integration config | 3 | The selected integration config lacks the particular root mapping. |
+| Exact workspace package name | 221 | The root exact mappings lead to workspace barrels. |
+| Wildcard workspace subpath | 211 | The root mappings replace the package prefix with a local source path. |
+| Target is an `index.ts` or `index.tsx` barrel | 221 | A destination shape, with no independent barrel-resolution failure. |
+| `.js` specifier reaches a `.ts` target | 5 | These also need a wildcard alias. The existing extension substitution works after applying the alias. |
+| Only explicitly type-only import or export sites | 123 | Valid source dependency edges. They would overstate runtime dependency counts. |
+| Other sites | 309 | Includes runtime-capable imports and imports containing both kinds of bindings. |
+| Missing because of `baseUrl` | 0 | The root config does not define it. |
+| Missing because a declared `extends` chain was ignored | 0 | The chain in the selected configs does not include the root config. Applying root aliases across these projects is a fallback. |
+
+Madge's root-config scope supplies plausible local source targets for all 432 pairs. It overstates what can be established from each selected subproject config. A runtime or compiler-resolution claim for all 432 would therefore be too strong. Cockpit can retain these inferred file dependencies without claiming a runtime binding or upgrading their provenance.
+
+### Changes and verification
+
+The file resolver tries explicit root aliases for an otherwise unresolved specifier and records the root configuration as evidence. The inferred target must be selected project source. A matching local alias, a different compiler binding, or an explicit config prevents the fallback. Bare `baseUrl` lookup stays local, and this change does not alter compiler call resolution. The minimal monorepo fixture covers a barrel, a `.js` subpath to `.ts`, a type-only re-export, and a matching local override that stays unresolved.
+
+| Comparison with Madge 8.0.0 | Before | After |
+|---|---:|---:|
+| Reference pairs | 3,396 | 3,396 |
+| Cockpit pairs | 2,964 | 3,396 |
+| Shared pairs | 2,964 | 3,396 |
+| Madge only | 432 | 0 |
+| Cockpit only | 0 | 0 |
+
+All 432 recovered pairs are heuristic file edges. No disagreements remain under the original filter. Runtime-only agreement and compiler validation of inferred imports are outside this comparison. The six golden repositories retained their existing file, dependency, call, and reference counts.

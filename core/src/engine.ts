@@ -4,7 +4,7 @@ import { Project, SyntaxKind, Node, ts } from 'ts-morph';
 import { DependencyGraph, DependencyIssue, ExternalImport, GraphEdge, GraphNode, GraphEngineOptions } from './types';
 import { walkDirectory, toPosixPath, SUPPORTED_EXTENSIONS, isSourceFile } from './scanner';
 import { configuredSourceFiles, loadTsConfig, loadTsConfigForFile, TsConfigInfo, workspaceSystem } from './tsconfig';
-import { resolveImportTarget } from './resolver';
+import { resolveImportTarget, resolveWorkspaceAlias } from './resolver';
 import { isCommonJsRequire } from './commonJs';
 import { sourceRange } from './sourceRange';
 import { externalPackages } from './externalPackages';
@@ -194,28 +194,38 @@ export function buildDependencyGraph(targetPath: string, options?: GraphEngineOp
     // Resolve each specifier to a project file
     rawSpecifiers.sort((a, b) => a.site.getStart() - b.site.getStart());
     for (const { specifier, site, literal } of rawSpecifiers) {
-      const resolvedTarget = resolveImportTarget({
+      const localTarget = resolveImportTarget({
         rootDir,
         fromFilePath,
         specifier,
         tsConfigInfo: config,
         projectFilesSet
       });
+      const declarations = !localTarget && literal ? checker.getSymbolAtLocation(literal.compilerNode)?.declarations : undefined;
+      const candidate = !localTarget && !options?.tsConfigPath &&
+        resolveWorkspaceAlias(specifier, config, rootConfig, rootDir, projectFilesSet);
+      const workspaceTarget = candidate && !declarations?.some(declaration =>
+        path.resolve(declaration.getSourceFile().fileName) !== candidate) ? candidate : undefined;
+      const resolvedTarget = localTarget ?? workspaceTarget;
 
       if (resolvedTarget) {
         const toRelative = toPosixPath(path.relative(rootDir, resolvedTarget));
 
         const edgeKey = JSON.stringify([fromRelative, toRelative]);
         const evidence = rangeOf(site);
-        const resolution = compilerAgrees(fromFilePath, specifier, literal, resolvedTarget) ? 'resolved' : 'heuristic';
+        const resolution = !workspaceTarget && compilerAgrees(fromFilePath, specifier, literal, resolvedTarget) ? 'resolved' : 'heuristic';
+        const edgeConfigurations = workspaceTarget && rootConfig.configPath
+          ? [...new Set([...(configurations ?? []), toPosixPath(path.relative(rootDir, rootConfig.configPath))])] : configurations;
         const existing = edgesByPair.get(edgeKey);
         if (existing) {
           existing.evidence.push(evidence);
           if (resolution === 'resolved') existing.resolution = resolution;
+          if (workspaceTarget && edgeConfigurations) {
+            existing.configurations = [...new Set([...(existing.configurations ?? []), ...edgeConfigurations])];
+          }
         } else edgesByPair.set(edgeKey, { from: fromRelative, to: toRelative, kind: 'import', resolution, evidence: [evidence],
-          ...(configurations && { configurations }) });
+          ...(edgeConfigurations && { configurations: edgeConfigurations }) });
       } else if (!isBuiltin(specifier)) {
-        const declarations = literal && checker.getSymbolAtLocation(literal.compilerNode)?.declarations;
         const packageName = externalPackageName(fromFilePath, specifier, config,
           declarations ? declarations.map(declaration => declaration.getSourceFile().fileName) : []);
         if (packageName) externalImports.push({ at: rangeOf(site), specifier: specifier.slice(0, 1024), packageName });

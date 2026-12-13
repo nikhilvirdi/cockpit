@@ -63,7 +63,8 @@ function resolvePathAliases(
   specifier: string,
   tsConfigInfo: TsConfigInfo,
   rootDir: string,
-  projectFilesSet: Set<string>
+  projectFilesSet: Set<string>,
+  pathsOnly = false
 ): string | null {
   const { paths, baseUrl, configPath } = tsConfigInfo;
   const configDir = configPath ? path.dirname(configPath) : rootDir;
@@ -111,7 +112,7 @@ function resolvePathAliases(
   }
 
   // If baseUrl is set without matching paths, non-relative imports can resolve relative to baseUrl
-  if (baseUrl && !specifier.startsWith('.') && !specifier.startsWith('/') && !specifier.startsWith('\\')) {
+  if (!pathsOnly && baseUrl && !specifier.startsWith('.') && !specifier.startsWith('/') && !specifier.startsWith('\\')) {
     const candidate = path.resolve(baseDir, specifier);
     const resolved = tryCandidatePath(candidate, projectFilesSet);
     if (resolved) {
@@ -120,6 +121,20 @@ function resolvePathAliases(
   }
 
   return null;
+}
+
+export function resolveWorkspaceAlias(specifier: string, local: TsConfigInfo | undefined, workspace: TsConfigInfo,
+  rootDir: string, projectFilesSet: Set<string>): string | null {
+  const paths = workspace.compilerOptions.paths;
+  if (!paths || local?.configPath === workspace.configPath || /^[./\\]|^[a-z][\w+.-]*:/i.test(specifier)) return null;
+  for (const pattern of Object.keys(local?.paths ?? {})) {
+    const star = pattern.indexOf('*');
+    if (star < 0 ? specifier === pattern : specifier.length >= pattern.length - 1 &&
+      specifier.startsWith(pattern.slice(0, star)) && specifier.endsWith(pattern.slice(star + 1))) return null;
+  }
+  const pathsBase = workspace.compilerOptions.pathsBasePath;
+  const baseUrl = workspace.baseUrl ?? (typeof pathsBase === 'string' ? pathsBase : undefined);
+  return resolvePathAliases(specifier, { ...workspace, paths, baseUrl }, rootDir, projectFilesSet, true);
 }
 
 export function resolveImportTarget(options: ResolveOptions): string | null {

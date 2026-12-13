@@ -118,6 +118,26 @@ try {
   assert.equal(coverage?.filesAnalyzed, 2);
   assert.equal(coverage?.status, 'complete');
   assert.equal(coverage?.skippedGroups[0].count, 4);
+
+  write('tsconfig.json', JSON.stringify({ include: ['lib/**/*.ts', 'loose.ts'], compilerOptions: { baseUrl: '.', paths: {
+    '@workspace/lib': ['./lib'], '@workspace/lib/*': ['./lib/*'], '@workspace/shadowed': ['./lib/entry'],
+  } } }));
+  write('app/tsconfig.json', JSON.stringify({ include: ['src/main.ts'], compilerOptions: { baseUrl: '.', paths: {
+    '@workspace/shadowed': ['./missing'],
+  } } }));
+  write('lib/tsconfig.json', JSON.stringify({ include: ['*.ts'] }));
+  write('app/src/main.ts', 'import "@workspace/lib"; export type { Entry } from "@workspace/lib/sub.js"; import "@workspace/shadowed"; import "loose";');
+  write('lib/index.ts', 'export {}');
+  write('lib/sub.ts', 'export type Entry = string;');
+  write('loose.ts', 'export {}');
+  const aliases = buildDependencyGraph(monorepo);
+  const outgoing = aliases.edges.filter(edge => edge.from === 'app/src/main.ts');
+  assert.deepEqual(outgoing.map(edge => [edge.to, edge.resolution, edge.configurations]), [
+    ['lib/index.ts', 'heuristic', ['app/tsconfig.json', 'tsconfig.json']],
+    ['lib/sub.ts', 'heuristic', ['app/tsconfig.json', 'tsconfig.json']],
+  ]);
+  assert.ok(aliases.dependencyIssues?.some(issue => issue.specifier === '@workspace/shadowed'));
+  assert.equal(buildDependencyGraph(monorepo, { tsConfigPath: path.join(monorepo, 'app/tsconfig.json') }).edges.length, 0);
 } finally {
   fs.rmSync(monorepo, { recursive: true, force: true });
 }
