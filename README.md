@@ -38,6 +38,24 @@ Cockpit uses the TypeScript compiler for JavaScript and TypeScript. Python, Go, 
 | Java | JDK 21, JavaParser and JavaSymbolSolver 3.27.1 | Imports and references, overloads, constructors, static and final methods |
 | C and C++ | Clang LibTooling 19.1.7 | Compiler-resolved includes, direct calls, namespaces, templates and constructors |
 
+#### Analysis fidelity
+
+Experimental analysis is sensitive to project setup. C/C++ results depend on a matching compilation database and workspace-local headers, and Java results depend on available source roots and classpath types.
+
+<!-- cockpit-language-tiers -->
+| Language | Tier |
+|---|---|
+| JavaScript | Stable |
+| TypeScript | Stable |
+| Python | Stable |
+| Go | Stable |
+| Java | Experimental |
+| C | Experimental |
+| C++ | Experimental |
+<!-- /cockpit-language-tiers -->
+
+The tiers describe the analysis path. Coverage in the app describes each run. Go agreed with `go list -deps` on the corpus's comparable package pair, while offline requirements and other skipped files left the run partial. The Java checkout had unresolved classpath types, and the C/C++ checkout used fallback compiler settings.
+
 Run `npm ci`. Use Node.js 20.19+ on the 20.x line or Node.js 22.12 or later, and install Git for public repository ingestion.
 
 #### Start the development backend

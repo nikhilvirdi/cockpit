@@ -12,6 +12,7 @@ import FileInspector from './components/FileInspector';
 import ExportPopover from './components/ExportPopover';
 import { applyTheme, getStoredTheme, type Theme } from './theme';
 import { isTestPath } from './testFiles';
+import readme from '../../README.md?raw';
 import './App.css';
 
 const GraphCanvas = lazy(() => import('./components/GraphCanvas'));
@@ -23,6 +24,10 @@ const skipLabels = {
   excluded: 'Excluded', 'parse-error': 'Parse or compiler errors',
   'no-compile-db': 'Missing compile commands', unsupported: 'Unsupported or unverified',
 };
+// The README table is the source of truth for both documented and displayed tiers.
+const tierSection = readme.split('<!-- cockpit-language-tiers -->')[1]?.split('<!-- /cockpit-language-tiers -->')[0] ?? '';
+const languageTiers = new Map([...tierSection.matchAll(/^\| ([^|]+) \| (Stable|Experimental) \|\s*$/gm)]
+  .map(([, language, tier]) => [language, tier]));
 const analysisMessage = {
   github: 'Cloning and analyzing repository…',
   folder: 'Analyzing local folder…',
@@ -435,6 +440,7 @@ export default function App() {
               <div className="coverage-body"><ul className="evidence-list">
                 {graph.languageCoverage.map(item => <li key={item.language + ':' + item.root}>
                   <strong>{languageName[item.language]} · {item.status}</strong>
+                  <small>{languageTiers.get(languageName[item.language])}</small>
                   <code>{item.root} · {item.analyzer}</code>
                   <p>{item.filesAnalyzed} of {item.filesDiscovered} files analyzed</p>
                   {item.skippedGroups.map(group => <div key={group.reason}>

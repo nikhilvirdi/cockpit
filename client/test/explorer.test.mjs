@@ -491,6 +491,8 @@ test('mixed-language local upload reports missing analyzer or shows native depen
   await arranged(page);
   await page.getByText('Language coverage', { exact: false }).click();
   await page.getByText(/of \d+ files analyzed/).first().waitFor();
+  await page.locator('.coverage .evidence-list li').filter({ hasText: 'Go ·' }).getByText('Stable', { exact: true }).waitFor();
+  await page.locator('.coverage .evidence-list li').filter({ hasText: 'C++ ·' }).getByText('Experimental', { exact: true }).waitFor();
   if (process.env.COCKPIT_ANALYZER_IMAGE) {
     assert.ok(data.edges.some(edge => edge.from === 'go/main.go' && edge.kind === 'import'));
     assert.ok(data.edges.some(edge => edge.from === 'java/src/app/Runner.java' && edge.kind === 'import'));
