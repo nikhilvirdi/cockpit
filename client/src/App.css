@@ -276,6 +276,12 @@ small { color: var(--muted); }
 .inspector-header h2 { font: 600 17px var(--heading); }
 .inspector-header button { font-size: 16px; min-width: 31px; }
 .inspector-body { display: grid; align-content: start; gap: 14px; padding: 4px 12px 14px; overflow: auto; font-size: 13px; }
+.query-option { display: flex; align-items: center; gap: 7px; }
+.query-option input { width: auto; }
+.query-hops { display: grid; gap: 8px; margin: 0; padding-left: 22px; }
+.query-hops li { padding: 6px 0; border-top: 1px solid var(--border); }
+.query-hops small, .query-hops button { display: table; margin-top: 4px; }
+.query-hops .heuristic-label { color: var(--amber); }
 .inspector-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);

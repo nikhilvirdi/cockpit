@@ -33,13 +33,14 @@ interface Props {
   hideTests: boolean;
   onToggleHideTests: () => void;
   orientation?: ReactNode;
+  onFindPath: () => void;
 }
 
 export default function Sidebar({
   theme, onToggleTheme, onSelectTheme, inputMode, loading, onInputMode, onAnalyze, onFolder,
   view, onView, search, onSearch, results, moreResults, onFocus,
   cycles, cycle, onCycle, onZoomIn, onZoomOut, onFit, onResetLayout,
-  hasGraph, onOpenExport, hideTests, onToggleHideTests, orientation,
+  hasGraph, onOpenExport, hideTests, onToggleHideTests, orientation, onFindPath,
 }: Props) {
   const sunRef = useRef<SunIconHandle>(null);
   const moonRef = useRef<MoonIconHandle>(null);
@@ -86,6 +87,7 @@ export default function Sidebar({
           <button type="button" aria-pressed={view === 'functions'} onClick={() => onView('functions')}>Functions</button>
         </div>
 
+        {hasGraph && <button type="button" className="quiet-button" onClick={onFindPath}>Find path</button>}
         <div className="search-label-row">
           <label className="field-label" htmlFor="node-search-input">
             {view === 'functions' ? 'Search functions' : 'Search files'}

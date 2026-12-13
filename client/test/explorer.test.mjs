@@ -304,6 +304,54 @@ test('Start here uses full graph counts and focuses entry points and cycles in t
   assert.deepEqual(errors, []);
 });
 
+test('path finder searches the full file graph and opens hop evidence', async t => {
+  const { page, errors } = await open(t);
+  const start = 'app/start.ts', bridge = 'bridge/middle.ts', end = 'lib/end.ts';
+  const range = file => ({ file, startLine: 0, startColumn: 0, endLine: 0, endColumn: 17 });
+  const link = (from, to, resolution = 'resolved') => ({ from, to, kind: 'import', resolution, evidence: [range(from)] });
+  const nodes = [start, bridge, end, ...Array.from({ length: 100 }, (_, i) => `unrelated/file-${i}.ts`)];
+  await page.route('**/api/analyze', route => route.fulfill({ json: {
+    nodes: nodes.map(id => ({ id })), edges: [link(start, end, 'heuristic'), link(start, bridge), link(bridge, end, 'heuristic')],
+    dependencyIssues: [start, end].map(file => ({ at: range(file), kind: 'import', reason: 'Unresolved.' })),
+  } }));
+  await analyze(page, defaultRepo, true);
+  await page.getByRole('button', { name: 'Find path' }).click();
+  await search(page, start);
+  await search(page, end);
+  const finder = page.getByRole('complementary', { name: 'Path finder' });
+  await finder.getByText('Import · Heuristic').waitFor();
+  await arranged(page);
+  assert.ok(await page.locator('.graph-surface').evaluate(el => {
+    const cy = el._cyreg.cy;
+    return cy.getElementById('node:app/start.ts').parent().nonempty() && cy.getElementById('node:lib/end.ts').parent().nonempty()
+      && cy.edges('.path-match.heuristic-edge').length === 1;
+  }));
+  await finder.getByLabel('Path', { exact: true }).selectOption('1');
+  assert.equal(await finder.getByRole('button', { name: /^Inspect hop/ }).count(), 2);
+  await finder.getByRole('button', { name: `Inspect hop from ${start} to ${bridge}` }).click();
+  const inspector = page.getByRole('complementary', { name: 'Dependency inspector' });
+  await inspector.getByRole('heading', { name: 'Import sites' }).waitFor();
+  await inspector.getByRole('button', { name: 'Close inspector' }).click();
+  await finder.getByRole('checkbox', { name: 'Include heuristic edges' }).uncheck();
+  await finder.getByText('No path found in the analyzed graph.').waitFor();
+  await finder.getByText('2 unresolved import or include sites at the endpoints.').waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('path finder follows calls in Functions view', async t => {
+  const { page, errors } = await open(t);
+  await chooseFolder(page, fixture);
+  await page.getByRole('button', { name: 'Functions', exact: true }).click();
+  await page.getByRole('button', { name: 'Find path' }).click();
+  await search(page, 'step', /^step\(\).*lib\/service\.ts/);
+  await search(page, 'leaf', /^leaf\(\).*lib\/service\.ts/);
+  const finder = page.getByRole('complementary', { name: 'Path finder' });
+  await finder.getByText('Call · Resolved').waitFor();
+  await finder.getByRole('button', { name: /^Inspect hop/ }).click();
+  await page.getByRole('complementary', { name: 'Call inspector' }).getByText('Target declaration').waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test('starts empty, blocks duplicate submissions and retains results through failure and retry', async t => {
   const { page, errors } = await open(t);
   const frame = page.locator('.canvas-frame');

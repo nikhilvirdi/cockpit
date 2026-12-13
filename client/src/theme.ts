@@ -127,6 +127,8 @@ export function getGraphStyles(theme: Theme): StylesheetJson {
       },
     },
     { selector: 'edge.heuristic-edge', style: { 'line-style': 'dotted' } },
+    { selector: 'node.path-match', style: { 'border-width': 2, 'border-color': isDark ? '#70b3ff' : '#0969da' } },
+    { selector: 'edge.path-match', style: { width: 3, opacity: 1 } },
     {
       selector: 'node.active, node.hover',
       style: {

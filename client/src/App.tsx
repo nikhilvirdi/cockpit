@@ -4,6 +4,7 @@ import type { Core } from 'cytoscape';
 import { filterFileList, walkDirectoryHandle } from './folderScanner';
 import type { FolderHandle, ScannedFolder } from './folderScanner';
 import { exclusionReport } from '../../core/src/exclusions';
+import { findDependencyPaths } from '../../core/src/dependencyPaths';
 import type { GraphData, InputMode, Selection, View } from './types';
 import { analyze } from './graphData';
 import { directoryTree, projectDirectories, repositoryScope, revealDirectoryFile, type DirectoryScope } from './directoryOverview';
@@ -12,6 +13,8 @@ import Sidebar from './components/Sidebar';
 import FileInspector from './components/FileInspector';
 import ExportPopover from './components/ExportPopover';
 import StartHere from './components/StartHere';
+import PathFinder, { type PathQuery } from './components/PathFinder';
+import { queryProjection } from './queryProjection';
 import { topFanIn } from './orientation';
 import { applyTheme, getStoredTheme, type Theme } from './theme';
 import { isTestPath } from './testFiles';
@@ -77,6 +80,8 @@ export default function App() {
   const [fileState, setFileState] = useState<Exploration>(overview);
   const [functionState, setFunctionState] = useState<Exploration>(overview);
   const [functionFile, setFunctionFile] = useState<string>();
+  const [pathQuery, setPathQuery] = useState<PathQuery>();
+  const [queryInspection, setQueryInspection] = useState<Selection>(null);
 
   useEffect(() => {
     applyTheme(theme);
@@ -89,6 +94,13 @@ export default function App() {
   const index = view === 'functions' ? indexed.functions : indexed.files;
   const state = view === 'functions' ? functionState : fileState;
   const setState = view === 'functions' ? setFunctionState : setFileState;
+  const inspection = pathQuery ? queryInspection : state.selection;
+  const paths = useMemo(() => pathQuery?.start && pathQuery.end
+    ? findDependencyPaths(index, pathQuery.start, pathQuery.end, pathQuery.heuristic) : undefined,
+  [index, pathQuery?.start, pathQuery?.end, pathQuery?.heuristic]);
+  const shownPath = paths?.[pathQuery?.active ?? 0];
+  const focusedQuery = useMemo(() => shownPath && queryProjection(index, shownPath.nodes, shownPath.hops, view === 'overview', true),
+    [index, shownPath, view]);
   const currentCycle = cycle ? graph?.analysis.cycles[Number(cycle)] : undefined;
   const directories = useMemo(() => directoryTree(indexed.files, hideTests, currentCycle && new Set(currentCycle)),
     [indexed.files, hideTests, currentCycle]);
@@ -98,9 +110,9 @@ export default function App() {
     : directoryScope.folder && directories.folders.get(directoryScope.folder)?.path;
   const functionGraph = graph?.functionGraph;
   const selectedFile = fileState.selection?.kind === 'node' ? fileState.selection.id : undefined;
-  const selectedNode = state.selection?.kind === 'node' ? index.byId.get(state.selection.id) : undefined;
-  const selectedEdgeId = state.selection?.kind === 'edge' ? state.selection.id : undefined;
-  const selectedEdge = selectedEdgeId ? (directoryProjection?.edges.find(edge => edge.id === selectedEdgeId)
+  const selectedNode = inspection?.kind === 'node' ? index.byId.get(inspection.id) : undefined;
+  const selectedEdgeId = inspection?.kind === 'edge' ? inspection.id : undefined;
+  const selectedEdge = selectedEdgeId ? ((pathQuery ? undefined : directoryProjection?.edges.find(edge => edge.id === selectedEdgeId))
     ?? index.byEdge.get(selectedEdgeId)) : undefined;
   const aggregate = selectedEdge?.members ? selectedEdge : undefined;
   const cycleEdges = useMemo(() => {
@@ -112,6 +124,7 @@ export default function App() {
   const large = index.nodes.length > NODE_LIMIT || index.edges.length > EDGE_LIMIT;
 
   const visible = useMemo(() => {
+    if (focusedQuery) return { nodes: focusedQuery.nodes, edges: focusedQuery.edges, limited: false, canExpand: false };
     if (directoryProjection) return directoryProjection.limited
       ? { nodes: [], edges: [], limited: false, canExpand: false }
       : { nodes: directoryProjection.nodes, edges: directoryProjection.edges, limited: false, canExpand: false };
@@ -128,10 +141,10 @@ export default function App() {
     ])];
     return projectGraph(index, roots, state.depth, roots.slice(0, endpoints.length + (state.focus ? 1 : 0)),
       undefined, selectedEdge?.id, !!scopedFunctions);
-  }, [view, currentCycle, large, state.focus, state.depth, scopedFunctions, index, selectedEdge, cycleEdges, directoryProjection]);
+  }, [view, currentCycle, large, state.focus, state.depth, scopedFunctions, index, selectedEdge, cycleEdges, directoryProjection, focusedQuery]);
 
   const filteredVisible = useMemo(() => {
-    if (!hideTests || view === 'overview') return visible;
+    if (!hideTests || view === 'overview' || focusedQuery) return visible;
     const nodes = visible.nodes.filter(node => !isTestPath(node.file));
     const nodeIds = new Set(nodes.map(n => n.id));
     const edges = visible.edges.filter(edge => nodeIds.has(edge.source) && nodeIds.has(edge.target));
@@ -140,21 +153,46 @@ export default function App() {
       nodes,
       edges,
     };
-  }, [visible, hideTests, view]);
+  }, [visible, hideTests, view, focusedQuery]);
 
   const results = useMemo(() => {
     const match = query.trim().toLowerCase();
     if (!match) return [];
     const exact = [], partial = [];
     for (const node of index.nodes) {
-      if (hideTests && isTestPath(node.file)) continue;
+      if (hideTests && !pathQuery?.picking && isTestPath(node.file)) continue;
       const label = node.label.toLowerCase();
       if (label === match || node.callable?.name.toLowerCase() === match || node.file.toLowerCase() === match) exact.push(node);
       else if (label.includes(match) || node.detail.toLowerCase().includes(match)) partial.push(node);
       if (exact.length > resultLimit && partial.length > resultLimit) break;
     }
     return [...exact.slice(0, resultLimit + 1), ...partial.slice(0, resultLimit + 1)].slice(0, resultLimit + 1);
-  }, [index, query, hideTests]);
+  }, [index, query, hideTests, pathQuery?.picking]);
+
+  function focusSearch() {
+    requestAnimationFrame(() => document.getElementById('node-search-input')?.focus());
+  }
+
+  function openPathFinder() {
+    setPathQuery({ start: selectedNode?.id, picking: selectedNode ? 'end' : 'start', heuristic: true, active: 0 });
+    setQueryInspection(null);
+    setQuery('');
+    focusSearch();
+  }
+
+  function closeQuery() {
+    setPathQuery(undefined);
+    setQueryInspection(null);
+  }
+
+  function chooseSearch(id: string) {
+    const field = pathQuery?.picking;
+    if (!field || !pathQuery) return focus(id);
+    const picking = field === 'start' && !pathQuery.end ? 'end' : undefined;
+    setPathQuery({ ...pathQuery, [field]: id, picking, active: 0 });
+    setQuery('');
+    if (picking) focusSearch();
+  }
 
   function reset() {
     setState(overview);
@@ -164,7 +202,7 @@ export default function App() {
 
   function closeInspector() {
     select(null);
-    requestAnimationFrame(() => document.getElementById('node-search-input')?.focus());
+    if (!pathQuery) focusSearch();
   }
 
   function toggleView(next: View) {
@@ -175,6 +213,12 @@ export default function App() {
   }
 
   function select(selection: Selection) {
+    if (pathQuery) {
+      if (!selection || (selection.kind === 'edge' ? index.byEdge.has(selection.id) : index.byId.has(selection.id))) {
+        setQueryInspection(selection);
+      }
+      return;
+    }
     if (!selection) {
       reset();
       return;
@@ -194,6 +238,7 @@ export default function App() {
   }
 
   function focus(id: string) {
+    if (pathQuery) return select({ kind: 'node', id });
     if (view === 'overview') {
       focusInOverview(id);
       return;
@@ -223,6 +268,7 @@ export default function App() {
   }
 
   function focusInOverview(id: string) {
+    closeQuery();
     const outsideCycle = currentCycle && !currentCycle.includes(id);
     const revealTest = hideTests && isTestPath(id);
     const tree = outsideCycle || revealTest ? directoryTree(indexed.files, hideTests && !revealTest,
@@ -239,6 +285,7 @@ export default function App() {
   function focusCycle(index: number) {
     const members = graph?.analysis.cycles[index];
     if (!members) return;
+    closeQuery();
     const revealTests = hideTests && members.some(isTestPath);
     const tree = directoryTree(indexed.files, hideTests && !revealTests, new Set(members));
     const scope = { expanded: new Set([...tree.ancestors.values()].flat()) };
@@ -258,6 +305,7 @@ export default function App() {
 
   function switchView(next: View) {
     if (view === next) return;
+    if ((view === 'functions') !== (next === 'functions')) closeQuery();
     const file = selectedFile;
     if (next === 'functions' && file && !functionFile) setFunctionFile(file);
     setQuery('');
@@ -265,6 +313,7 @@ export default function App() {
   }
 
   function exploreFunctions(file: string, call?: string) {
+    closeQuery();
     setFunctionFile(file);
     setFunctionState(call ? { ...overview, selection: { kind: 'edge', id: call } } : overview);
     setQuery('');
@@ -273,6 +322,7 @@ export default function App() {
 
   function openFile(file: string) {
     if (!indexed.files.byId.has(file)) return;
+    closeQuery();
     setFileState({ ...overview, focus: file, selection: { kind: 'node', id: file } });
     if (currentCycle && !currentCycle.includes(file)) setCycle('');
     setQuery('');
@@ -333,7 +383,7 @@ export default function App() {
           setIsExportOpen(false);
           return;
         }
-        if (state.selection) {
+        if (inspection) {
           selectRef.current(null);
           return;
         }
@@ -365,7 +415,7 @@ export default function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isExportOpen, query, state.selection]);
+  }, [isExportOpen, query, inspection]);
 
   async function runAnalysis(request: AnalysisRequest) {
     if (activeRequest.current || pickingFolder.current) return;
@@ -378,6 +428,7 @@ export default function App() {
       const result = await request.run(controller.signal);
       if (activeRequest.current?.id !== id) return;
       setGraph(result);
+      closeQuery();
       setGraphVersion(id);
       setSourceName(request.label);
       setView('overview');
@@ -471,11 +522,13 @@ export default function App() {
   }
 
   function changeCycle(value: string) {
+    closeQuery();
     setCycle(value);
     changeScope(repositoryScope);
   }
 
   function setInspection(edge: string) {
+    if (pathQuery) return select({ kind: 'edge', id: edge });
     if (directoryProjection && !directoryProjection.edges.some(item => item.id === edge)) {
       openFileEdge(edge);
       return;
@@ -498,6 +551,9 @@ export default function App() {
     : [];
   const unresolved = selectedNode && view === 'functions'
     ? indexed.unresolvedByCaller.get(selectedNode.id) ?? [] : [];
+  const unresolvedAtEndpoints = paths?.length === 0 ? [...new Set([pathQuery?.start, pathQuery?.end])].reduce((count, id) =>
+    count + (id ? (view === 'functions' ? indexed.unresolvedByCaller.get(id) : indexed.dependencyIssuesByFile.get(id))?.length ?? 0 : 0), 0) : 0;
+  const canvasAvailable = focusedQuery ? !focusedQuery.limited : !directoryProjection?.limited;
 
   return (
     <div className="app-container">
@@ -529,7 +585,8 @@ export default function App() {
           onSearch={setQuery}
           results={results.slice(0, resultLimit)}
           moreResults={results.length > resultLimit}
-          onFocus={focus}
+          onFocus={chooseSearch}
+          onFindPath={openPathFinder}
           cycles={(graph ?? emptyGraph).analysis.cycles}
           cycle={cycle}
           onCycle={changeCycle}
@@ -559,18 +616,18 @@ export default function App() {
               </ul></div>
             </details>
           </div>}
-          {view === 'overview' && scopeLabel && <div className="graph-message overview-controls">
+          {!focusedQuery && view === 'overview' && scopeLabel && <div className="graph-message overview-controls">
             <span>Showing {scopeLabel}</span>
             <button type="button" className="quiet-button" onClick={() => changeScope(repositoryScope)}>Back to repository</button>
           </div>}
-          {view === 'overview' && blockedFolder && <div className="graph-message overview-controls" role="status">
+          {!focusedQuery && view === 'overview' && blockedFolder && <div className="graph-message overview-controls" role="status">
             <span>Expanding {directories.folders.get(blockedFolder.id)?.path} would show {blockedFolder.nodes} nodes and {blockedFolder.edges} edges.
               The overview allows {NODE_LIMIT} nodes and {EDGE_LIMIT} edges.</span>
             <button type="button" className="quiet-button" onClick={() => changeScope({
               folder: blockedFolder.id, expanded: new Set([blockedFolder.id]),
             })}>Focus this folder</button>
           </div>}
-          {directoryProjection?.limited && <div className="graph-message overview-controls" role="status">
+          {!focusedQuery && directoryProjection?.limited && <div className="graph-message overview-controls" role="status">
             <span>This view has {directoryProjection.nodes.length} nodes and {directoryProjection.edges.length} edges.
               The overview allows {NODE_LIMIT} nodes and {EDGE_LIMIT} edges.</span>
             {directoryProjection.folders.length > 0 && <select aria-label="Focus a folder" value="" onChange={event => {
@@ -585,6 +642,7 @@ export default function App() {
             <button type="button" className="quiet-button" onClick={() => switchView('files')}>Open files view</button>
             <span>Search for a file to narrow the overview.</span>
           </div>}
+          {focusedQuery?.limited && <p className="graph-message" role="status">This path exceeds the canvas limits. Inspect the full list of hops in the path finder.</p>}
           {!!graph?.languageCoverage?.length && <div className="coverage">
             <details>
               <summary>Language coverage</summary>
@@ -625,18 +683,18 @@ export default function App() {
 
           <div className="canvas-frame">
             {loading && <AnalysisLoading message={analysisMessage[loading]} hasGraph={!!graph} onCancel={cancelAnalysis} />}
-            {graph && !directoryProjection?.limited && <Suspense fallback={<div className="layout-status" role="status">Loading graph…</div>}>
+            {graph && canvasAvailable && <Suspense fallback={<div className="layout-status" role="status">Loading graph…</div>}>
               <GraphCanvas
                 cyRef={cyRef}
                 nodes={filteredVisible.nodes}
                 edges={filteredVisible.edges}
-                selection={state.selection}
+                selection={focusedQuery ? null : inspection}
                 theme={theme}
                 resetTrigger={resetTrigger}
                 onSelect={select}
                 directories={view === 'overview'}
-                layoutAnchor={view === 'overview' ? folderAnchor : undefined}
-                viewKey={graphVersion + ':' + view + (hideTests ? ':notests' : '')}
+                layoutAnchor={view === 'overview' && !focusedQuery ? folderAnchor : undefined}
+                viewKey={graphVersion + ':' + view + (focusedQuery ? ':path' : hideTests ? ':notests' : '')}
               />
             </Suspense>}
             {graph && (view === 'functions' || filteredVisible.canExpand) && (
@@ -646,10 +704,15 @@ export default function App() {
                   onClick={() => setState(previous => ({ ...previous, depth: previous.depth + 1 }))}>Expand neighborhood</button>}
               </div>
             )}
-            {graph && !directoryProjection?.limited && !filteredVisible.nodes.length && <div className="graph-empty" role="status">{noGraph}</div>}
+            {graph && canvasAvailable && !filteredVisible.nodes.length && <div className="graph-empty" role="status">{noGraph}</div>}
           </div>
         </main>
-        <FileInspector view={view} index={index} selection={state.selection} unresolved={unresolved}
+        {pathQuery && !queryInspection ? <PathFinder query={pathQuery} index={index} paths={paths}
+          unresolved={unresolvedAtEndpoints} functions={view === 'functions'} onClose={closeQuery}
+          onPick={picking => { setPathQuery({ ...pathQuery, picking }); setQuery(''); focusSearch(); }}
+          onHeuristic={heuristic => setPathQuery({ ...pathQuery, heuristic, active: 0 })}
+          onPath={active => setPathQuery({ ...pathQuery, active })} onInspect={setInspection} /> :
+        <FileInspector view={view} index={index} selection={inspection} unresolved={unresolved}
           aggregate={aggregate} aggregateEndpoints={aggregate && directoryProjection ? [aggregate.source, aggregate.target].map(id =>
             directoryProjection.nodes.find(node => node.id === id)?.detail ?? id) : undefined} onFileEdge={openFileEdge}
           dependencyIssues={view !== 'functions' && selectedNode ? indexed.dependencyIssuesByFile.get(selectedNode.file) ?? [] : []}
@@ -659,7 +722,7 @@ export default function App() {
           canOpenFile={file => indexed.files.byId.has(file)} onClose={closeInspector}
           onFocus={focus} onEdge={setInspection} onFunctions={exploreFunctions} onFile={openFile}
           callsForEdge={callsForEdge} functions={indexed.functions}
-          moduleCalls={view !== 'functions' && selectedNode ? indexed.moduleCallsByFile.get(selectedNode.id) ?? [] : []} />
+          moduleCalls={view !== 'functions' && selectedNode ? indexed.moduleCallsByFile.get(selectedNode.id) ?? [] : []} />}
       </div>
       {isExportOpen && (
         <ExportPopover

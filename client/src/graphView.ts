@@ -1,4 +1,5 @@
 import type { CallableNode, EdgeResolution, FunctionGraph, GraphData, Language, SourceRange, SymbolUsageItem } from './types';
+import type { QueryEdge } from '../../core/src/queryGraph';
 
 export interface ViewNode {
   id: string;
@@ -12,6 +13,7 @@ export interface ViewNode {
   folder?: boolean;
   package?: boolean;
   language?: Language;
+  pathMatch?: boolean;
 }
 
 export interface ViewEdge {
@@ -28,7 +30,10 @@ export interface ViewEdge {
   additionalEvidence?: GraphData['edges'][number]['additionalEvidence'];
   configurations?: string[];
   members?: ViewEdge[];
+  pathMatch?: boolean;
 }
+
+export type IndexedEdge = ViewEdge & QueryEdge;
 
 export const EDGE_LIMIT = 260;
 export const NODE_LIMIT = 90;
@@ -61,11 +66,11 @@ function append<K, V>(map: Map<K, V[]>, key: K, value: V) {
   else map.set(key, [value]);
 }
 
-function index(nodes: ViewNode[], edges: ViewEdge[]) {
+function index(nodes: ViewNode[], edges: IndexedEdge[]) {
   const byId = new Map(nodes.map(node => [node.id, node]));
   const byEdge = new Map(edges.map(edge => [edge.id, edge]));
-  const incoming = new Map<string, ViewEdge[]>();
-  const outgoing = new Map<string, ViewEdge[]>();
+  const incoming = new Map<string, IndexedEdge[]>();
+  const outgoing = new Map<string, IndexedEdge[]>();
   for (const edge of byEdge.values()) {
     append(incoming, edge.target, edge);
     append(outgoing, edge.source, edge);
@@ -88,7 +93,7 @@ export function indexGraphs(data: GraphData) {
     const id = edgeKey(edge.from, edge.to);
     const group = cycles.get(edge.from);
     return { id, source: edge.from, target: edge.to, cycle: group !== undefined && group === cycles.get(edge.to), symbols: symbols.get(id) || [],
-      evidence: edge.evidence, dependency: edge.kind, evidenceKind: edge.evidenceKind, resolution: edge.resolution,
+      kind: edge.kind, evidence: edge.evidence, dependency: edge.kind, evidenceKind: edge.evidenceKind, resolution: edge.resolution,
       additionalEvidence: edge.additionalEvidence, configurations: edge.configurations };
   }));
 
@@ -113,7 +118,7 @@ export function indexGraphs(data: GraphData) {
     return { ...node, context: shared ? node.file : basename(node.file) };
   });
   const functions = index(functionNodes, (data.functionGraph?.edges ?? []).map(call => ({
-    id: call.id, source: call.caller, target: call.callee, resolution: call.resolution, evidence: call.evidence, call,
+    id: call.id, source: call.caller, target: call.callee, kind: 'call', resolution: call.resolution, evidence: call.evidence, call,
   })));
   const callsByFilePair = new Map<string, ViewEdge[]>();
   for (const edge of functions.edges) {

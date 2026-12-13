@@ -28,7 +28,7 @@ export function graphElements(nodes: ViewNode[], edges: ViewEdge[], nodeMap: Map
     ...nodes.map(node => ({
       group: 'nodes' as const, data: { id: nodeId(node.id), canonicalId: node.id, label: label(node),
         ...(node.parent && { parent: nodeId(node.parent) }) },
-      classes: node.folder ? 'folder' : node.cycle ? 'cycle' : '',
+      classes: [node.folder ? 'folder' : node.cycle ? 'cycle' : '', node.pathMatch ? 'path-match' : ''].filter(Boolean).join(' '),
       grabbable: !node.folder,
     })),
     ...edges.map(edge => {
@@ -40,6 +40,7 @@ export function graphElements(nodes: ViewNode[], edges: ViewEdge[], nodeMap: Map
       else if (edge.symbols?.length) classNames.push('type-edge');
       if (edge.resolution === 'heuristic') classNames.push('heuristic-edge');
       if (edge.members) classNames.push('folder-edge');
+      if (edge.pathMatch) classNames.push('path-match');
 
       return {
         group: 'edges' as const,
