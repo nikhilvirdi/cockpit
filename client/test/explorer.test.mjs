@@ -849,13 +849,31 @@ test('cycle filter, medium cap and canceled layouts', async t => {
   assert.deepEqual(errors, []);
 });
 
+test('coverage shows failed and zero-edge languages before opening details', async t => {
+  const { page } = await open(t);
+  await page.route('**/api/analyze', route => route.fulfill({ json: {
+    nodes: [{ id: 'main.py' }], edges: [], languageCoverage: [
+      { language: 'python', root: '.', analyzer: 'jedi', status: 'failed', filesDiscovered: 21, filesAnalyzed: 0,
+        filesVerified: 0, filesExcluded: 1, filesSkipped: 20, edgeCount: 0,
+        skippedGroups: [{ reason: 'analyzer-failed', count: 20, examples: ['main.py'] }], diagnostics: ['The isolated analyzer timed out.'] },
+      { language: 'go', root: '.', analyzer: 'go/packages', status: 'complete', filesDiscovered: 20, filesAnalyzed: 20,
+        filesVerified: 20, filesExcluded: 0, filesSkipped: 0, edgeCount: 0, skippedGroups: [], diagnostics: [] },
+    ],
+  } }));
+  await analyze(page, defaultRepo, true);
+  await page.getByText('Python: 0 of 20 files verified', { exact: true }).waitFor();
+  await page.getByText('Analyzer failed (20)', { exact: true }).filter({ visible: true }).waitFor();
+  await page.getByRole('alert').filter({ hasText: 'Python analysis failed. The isolated analyzer timed out.' }).waitFor();
+  await page.getByRole('alert').filter({ hasText: 'Go analysis returned no edges.' }).waitFor();
+});
+
 test('mixed-language local upload reports missing analyzer or shows native dependencies', async t => {
   const { page, errors } = await open(t);
   const data = await chooseFolder(page, mixed);
   assert.equal(data.languageCoverage.length, 7);
   await arranged(page);
   await page.getByText('Language coverage', { exact: false }).click();
-  await page.getByText(/of \d+ files analyzed/).first().waitFor();
+  await page.getByText(/of \d+ files verified/).first().waitFor();
   await page.locator('.coverage .evidence-list li').filter({ hasText: 'Go ·' }).getByText('Stable', { exact: true }).waitFor();
   await page.locator('.coverage .evidence-list li').filter({ hasText: 'C++ ·' }).getByText('Experimental', { exact: true }).waitFor();
   if (process.env.COCKPIT_ANALYZER_IMAGE) {

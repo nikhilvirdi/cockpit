@@ -285,7 +285,7 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
   result.functions.unresolved.sort((a, b) => compare(a.at, b.at) || a.reason.localeCompare(b.reason));
   const diagnostics = new Set(input.diagnostics.filter((item): item is string => typeof item === 'string').slice(0, 100).map(cleanDiagnostic));
   if (rejected) diagnostics.add('Some analyzer evidence did not match the verified workspace or result contract.');
-  if (files.length > verified.size) diagnostics.add('Some discovered source files were outside the analyzer’s verified coverage.');
+  if (files.length > verified.size) diagnostics.add('Some discovered source files were outside the analyzer coverage.');
   const skipped = new Map<string, SkipReason>();
   for (const row of input.fileSkips) {
     const [file, reason] = tuple(row);
@@ -293,6 +293,14 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
       const prior = skipped.get(file);
       if (!prior || prior === 'unsupported' && reason !== 'unsupported') skipped.set(file, reason as SkipReason);
     }
+  }
+  for (const { at } of result.dependencyIssues) {
+    if (!skipped.has(at.file) || skipped.get(at.file) === 'unsupported') skipped.set(at.file, 'unresolved-symbols');
+  }
+  if (language === 'java' && diagnostics.has('Java symbol resolution reached its analysis budget.') &&
+    ![...skipped.values()].includes('analysis-budget')) {
+    // Older images list parsed units without identifying the units checked before their deadline.
+    for (const file of verified) if (!skipped.has(file)) skipped.set(file, 'analysis-budget');
   }
   if (rejected) for (const file of verified) if (!skipped.has(file)) skipped.set(file, 'unsupported');
   const modes = new Set(result.nodes.map(node => node.language ?? language));
@@ -302,9 +310,9 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
     const messages = [...diagnostics].sort();
     if (!hasResults) messages.push('The analyzer returned no verified source files or skip reasons for this language.');
     else if (!relationshipModes.has(mode)) messages.push('The analyzer completed without finding confirmed relationships in the verified files.');
-    return languageCoverage(mode, nativeTools[language], files, verified, skipped, messages, !hasResults);
+    return languageCoverage(mode, nativeTools[language], files, verified, skipped, messages);
   });
-  result.functions.coverage = result.coverage.every(item => item.status === 'failed') ? 'unavailable'
+  result.functions.coverage = !result.functions.nodes.length && result.coverage.every(item => item.status === 'failed') ? 'unavailable'
     : result.coverage.some(item => item.status === 'partial' || item.status === 'failed') || result.functions.unresolved.length
       ? 'partial' : 'complete';
   return result;

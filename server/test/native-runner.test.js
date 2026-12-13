@@ -12,6 +12,60 @@ const AdmZip = require('adm-zip');
 const { nativeProvider, runAnalyzerContainer } = require('../src/native-runner');
 const { analyzeJavaScript } = require('../src/javascript-analysis');
 
+test('native coverage distinguishes unresolved symbols from verified source', {
+  skip: !process.env.COCKPIT_TEST_ANALYZER_IMAGE
+}, async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-coverage-test-'));
+  const fixtures = {
+    python: {
+      'pyproject.toml': '[tool.setuptools.package-dir]\n"" = "lib"\n',
+      'lib/demo/__init__.py': '',
+      'lib/demo/value.py': 'def get():\n    return 7\n',
+      'lib/demo/use.py': 'from demo.value import get\nfrom missing_dep import absent\n\ndef use():\n    return get()\n',
+    },
+    java: {
+      'pom.xml': '<project><modules><module>lib</module><module>app</module></modules></project>',
+      'lib/pom.xml': '<project/>', 'app/pom.xml': '<project/>',
+      'lib/src/main/java/demo/Value.java': 'package demo; public class Value { public static int get() { return 7; } }',
+      'app/src/main/java/demo/Use.java': 'package demo; import missing.Dependency; public class Use { int get() { return Value.get(); } }',
+    },
+    go: {
+      'go.mod': 'module example.test/local\n\ngo 1.23\n\nrequire example.test/unavailable v1.0.0\n',
+      'good/value.go': 'package good\nfunc Value() int { return 7 }\n',
+      'bad/use.go': 'package bad\nimport "example.test/unavailable"\nimport "example.test/local/good"\nfunc Value() int { unavailable.Use(); return good.Value() }\n',
+    },
+  };
+  const previous = process.env.COCKPIT_ANALYZER_IMAGE;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.COCKPIT_ANALYZER_IMAGE;
+    else process.env.COCKPIT_ANALYZER_IMAGE = previous;
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  process.env.COCKPIT_ANALYZER_IMAGE = process.env.COCKPIT_TEST_ANALYZER_IMAGE;
+  const { analyzeWorkspace } = require('@cockpit/core');
+  const output = path.join(root, 'native');
+  await fs.mkdir(output);
+  for (const [language, sources] of Object.entries(fixtures)) {
+    const workspace = path.join(root, language);
+    for (const [relative, source] of Object.entries(sources)) {
+      const file = path.join(workspace, relative);
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(file, source);
+    }
+    const graph = await analyzeWorkspace(workspace, { analyzeNative: nativeProvider(output) });
+    const [coverage] = graph.languageCoverage;
+    const count = language === 'python' ? 3 : 2;
+    assert.equal(coverage.language, language);
+    assert.equal(coverage.status, 'partial');
+    assert.equal(coverage.filesDiscovered, count);
+    assert.equal(coverage.filesVerified, count - 1);
+    assert.equal(coverage.filesExcluded, 0);
+    assert.equal(coverage.filesSkipped, 1);
+    assert.equal(coverage.skippedGroups[0].reason, 'unresolved-symbols');
+    assert.ok(coverage.edgeCount > 0);
+  }
+});
+
 test('aborting JavaScript analysis terminates its worker', async () => {
   const controller = new AbortController();
   const root = path.resolve(__dirname, '../../core/test/fixtures/function-project');

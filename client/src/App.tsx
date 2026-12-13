@@ -6,7 +6,7 @@ import type { FolderHandle, ScannedFolder } from './folderScanner';
 import { exclusionReport } from '../../core/src/exclusions';
 import { findDependencyPaths } from '../../core/src/dependencyPaths';
 import { findDependencyImpact, type ImpactDepth } from '../../core/src/dependencyImpact';
-import type { GraphData, InputMode, Selection, View } from './types';
+import type { GraphData, InputMode, LanguageCoverage, Selection, View } from './types';
 import { analyze } from './graphData';
 import { directoryTree, projectDirectories, repositoryScope, revealDirectoryFile, type DirectoryScope } from './directoryOverview';
 import { EDGE_LIMIT, edgeKey, indexGraphs, languageName, location, NODE_LIMIT, projectGraph } from './graphView';
@@ -33,6 +33,7 @@ const exclusionLabels = {
 const skipLabels = {
   excluded: 'Excluded', 'parse-error': 'Parse or compiler errors',
   'no-compile-db': 'Missing compile commands', unsupported: 'Unsupported or unverified',
+  'unresolved-symbols': 'Unresolved symbols', 'analysis-budget': 'Analysis budget reached', 'analyzer-failed': 'Analyzer failed',
 };
 // The README table is the source of truth for both documented and displayed tiers.
 const tierSection = readme.split('<!-- cockpit-language-tiers -->')[1]?.split('<!-- /cockpit-language-tiers -->')[0] ?? '';
@@ -707,24 +708,7 @@ export default function App() {
             {impactQuery ? 'The impact graph exceeds the canvas limits. The full list is available in the impact panel.'
               : 'This path exceeds the canvas limits. Inspect the full list of hops in the path finder.'}
           </p>}
-          {!!graph?.languageCoverage?.length && <div className="coverage">
-            <details>
-              <summary>Language coverage</summary>
-              <div className="coverage-body"><ul className="evidence-list">
-                {graph.languageCoverage.map(item => <li key={item.language + ':' + item.root}>
-                  <strong>{languageName[item.language]} · {item.status}</strong>
-                  <small>{languageTiers.get(languageName[item.language])}</small>
-                  <code>{item.root} · {item.analyzer}</code>
-                  <p>{item.filesAnalyzed} of {item.filesDiscovered} files analyzed</p>
-                  {item.skippedGroups.map(group => <div key={group.reason}>
-                    <strong>{skipLabels[group.reason]} ({group.count})</strong>
-                    {group.examples.length > 0 && <p><code>{group.examples.join(', ')}</code></p>}
-                  </div>)}
-                  {item.diagnostics.map(message => <p key={message}>{message}</p>)}
-                </li>)}
-              </ul></div>
-            </details>
-          </div>}
+          {!!graph?.languageCoverage?.length && <LanguageCoveragePanel rows={graph.languageCoverage} />}
           {graph && view === 'functions' && (partial || unavailable) && <div className="coverage">
             <details>
               <summary>{unavailable ? 'Function analysis unavailable' : 'Partial function analysis'}</summary>
@@ -814,6 +798,46 @@ export default function App() {
     const cy = cyRef.current;
     if (cy) cy.zoom({ level: cy.zoom() * factor, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
   }
+}
+
+function LanguageCoveragePanel({ rows }: { rows: LanguageCoverage[] }) {
+  return <div className="coverage">
+    <ul className="coverage-summary" aria-label="Language coverage summary">
+      {rows.map(item => {
+        const eligible = item.filesDiscovered - (item.filesExcluded ?? 0);
+        const failed = item.status === 'failed' && eligible > 0;
+        const empty = eligible >= 20 && item.edgeCount === 0;
+        const reasons = item.skippedGroups.filter(group => group.reason !== 'excluded').sort((a, b) => b.count - a.count).slice(0, 2);
+        return <li key={item.language + ':' + item.root}>
+          <strong>{languageName[item.language]}: {item.filesVerified === undefined
+            ? `${item.filesAnalyzed} of ${item.filesDiscovered} files analyzed in this snapshot`
+            : `${item.filesVerified} of ${eligible} files verified`}</strong>
+          {reasons.length > 0 && <small>{reasons.map(group => `${skipLabels[group.reason]} (${group.count})`).join(', ')}</small>}
+          {(failed || empty) && <p className="coverage-warning" role="alert">
+            {failed ? `${languageName[item.language]} analysis failed.` : `${languageName[item.language]} analysis returned no edges.`}
+            {failed && item.diagnostics[0] && ' ' + item.diagnostics[0]}
+            {failed && empty && ' No edges were returned.'}
+          </p>}
+        </li>;
+      })}
+    </ul>
+    <details>
+      <summary>Language coverage</summary>
+      <div className="coverage-body"><ul className="evidence-list">
+        {rows.map(item => <li key={item.language + ':' + item.root}>
+          <strong>{languageName[item.language]} · {item.status}</strong>
+          <small>{languageTiers.get(languageName[item.language])}</small>
+          <code>{item.root} · {item.analyzer}</code>
+          {item.filesVerified !== undefined && <p>{item.filesDiscovered} discovered, {item.filesExcluded} excluded, {item.filesSkipped} skipped</p>}
+          {item.skippedGroups.map(group => <div key={group.reason}>
+            <strong>{skipLabels[group.reason]} ({group.count})</strong>
+            {group.examples.length > 0 && <p><code>{group.examples.join(', ')}</code></p>}
+          </div>)}
+          {item.diagnostics.map(message => <p key={message}>{message}</p>)}
+        </li>)}
+      </ul></div>
+    </details>
+  </div>;
 }
 
 function AnalysisLoading({ message, hasGraph, onCancel }: { message: string; hasGraph: boolean; onCancel: () => void }) {

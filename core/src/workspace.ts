@@ -135,14 +135,27 @@ export async function analyzeWorkspace(root: string, options: {
   }
   options.signal?.throwIfAborted();
   const graph = merge(base, results, failedJs, options.signal);
+  const nodes = new Map(graph.nodes.map(node => [node.id, node.language ?? languageOf(node.id)]));
+  const callers = new Map(graph.functionGraph.nodes.map(node => [node.id, node.language]));
+  const edgeCounts = new Map<GraphNode['language'], number>();
+  for (const edge of graph.edges) {
+    const language = nodes.get(edge.from);
+    edgeCounts.set(language, (edgeCounts.get(language) ?? 0) + 1);
+  }
+  for (const edge of graph.functionGraph.edges) {
+    const language = callers.get(edge.caller);
+    edgeCounts.set(language, (edgeCounts.get(language) ?? 0) + 1);
+  }
+  for (const item of graph.languageCoverage ?? []) item.edgeCount = edgeCounts.get(item.language) ?? 0;
   const reportedNative = new Set(results.flatMap(result => result.entryPoints
-    ? result.coverage.filter(item => item.status !== 'failed').map(item => item.language) : []));
+    ? result.coverage.map(item => item.language) : []));
   const scriptEntries = await packageEntryPoints(workspace, manifests, base.nodes, options.signal);
   options.signal?.throwIfAborted();
   graph.entryPoints = {
     files: [...new Set([...scriptEntries, ...results.flatMap(result => result.entryPoints ?? [])])].sort(),
-    unavailable: (graph.languageCoverage ?? []).filter(({ language, status }) => status === 'failed'
-      || (language !== 'javascript' && language !== 'typescript' && !reportedNative.has(language))).map(item => item.language),
+    unavailable: (graph.languageCoverage ?? []).filter(({ language, status }) =>
+      language === 'javascript' || language === 'typescript' ? status === 'failed' : !reportedNative.has(language))
+      .map(item => item.language),
   };
   const skipped = exclusions.groups();
   return skipped.length ? { ...graph, exclusions: skipped } : graph;

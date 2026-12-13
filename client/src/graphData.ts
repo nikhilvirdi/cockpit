@@ -118,6 +118,10 @@ export function readGraph(value: unknown): GraphData {
     ? [{ language: item.language, root: item.root, analyzer: item.analyzer, status: item.status === 'unavailable' ? 'failed' : item.status,
       filesDiscovered: number(item.filesDiscovered) ? item.filesDiscovered : 0,
       filesAnalyzed: number(item.filesAnalyzed) ? item.filesAnalyzed : 0,
+      ...(number(item.filesVerified) && { filesVerified: item.filesVerified }),
+      ...(number(item.filesExcluded) && { filesExcluded: item.filesExcluded }),
+      ...(number(item.filesSkipped) && { filesSkipped: item.filesSkipped }),
+      ...(number(item.edgeCount) && { edgeCount: item.edgeCount }),
       skippedGroups: array(item.skippedGroups).flatMap(group => {
         if (!object(group) || !number(group.count) || !group.count) return [];
         const reason = skipReasons.find(reason => reason === group.reason);

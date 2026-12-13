@@ -89,6 +89,8 @@ export function analyzeDependencyGraph(
     ? context : createAnalysisProject(rootDir, nodes.map(node => node.path));
   const compiler = project.getProgram().compilerObject;
   const functionGraph = buildFunctionGraph(project, nodes, rootDir, diagnostics, usedFallback);
+  const unresolved = new Set(graph.dependencyIssues?.map(issue => issue.at.file));
+  for (const diagnostic of functionGraph.diagnostics) if (diagnostic.at) unresolved.add(diagnostic.at.file);
   const coverage = (['javascript', 'typescript'] as const).flatMap(language => {
     const files = nodes.filter(node => languageOf(node.id) === language);
     const excluded = (context?.excludedFiles ?? []).filter(file => languageOf(file) === language);
@@ -100,6 +102,7 @@ export function analyzeDependencyGraph(
       const source = project.getSourceFile(file.path)?.compilerNode;
       if (!source) skipped.set(file.id, 'unsupported');
       else if (compiler.getSyntacticDiagnostics(source).length) skipped.set(file.id, 'parse-error');
+      else if (unresolved.has(file.id)) skipped.set(file.id, 'unresolved-symbols');
       else analyzed.add(file.id);
     }
     return [languageCoverage(language, 'ts-morph', [...files.map(file => file.id), ...excluded], analyzed, skipped, [],

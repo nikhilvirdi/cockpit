@@ -73,9 +73,12 @@ export async function testNative() {
       const outcome = await analyzeWorkspace(root, { analyzeNative: async () => ({ ...output,
         bytes: Buffer.from(JSON.stringify({ ...empty, fileSkips: [['source.py', reason]] })) }) });
       const coverage = outcome.languageCoverage![0];
-      assert.equal(coverage.status, reason === 'excluded' ? 'complete' : 'partial');
+      assert.equal(coverage.status, 'failed');
       assert.equal(coverage.filesDiscovered, 1);
       assert.equal(coverage.filesAnalyzed, 0);
+      assert.equal(coverage.filesVerified, 0);
+      assert.equal(coverage.filesExcluded, reason === 'excluded' ? 1 : 0);
+      assert.equal(coverage.filesSkipped, reason === 'excluded' ? 0 : 1);
       assert.deepEqual(coverage.skippedGroups, [{ reason, count: 1, examples: ['source.py'] }]);
     }
     fs.writeFileSync(path.join(root, 'main.go'), 'package main\n');
@@ -98,6 +101,25 @@ export async function testNative() {
       }) });
       assert.match(versionMismatch.languageCoverage!.find(row => row.language === 'python')!.diagnostics[0], /version is incompatible/);
     }
+
+    const java = path.join(root, 'java-budget');
+    fs.mkdirSync(java);
+    const sourceHashes = new Map<string, string>();
+    for (const name of ['Checked', 'Queued']) {
+      const text = `class ${name} {}\n`;
+      fs.writeFileSync(path.join(java, `${name}.java`), text);
+      sourceHashes.set(`${name}.java`, createHash('sha256').update(text).digest('hex'));
+    }
+    const result = { version: 1, tool: 'javaparser 3.27.1', files: [['Checked.java', 'java'], ['Queued.java', 'java']],
+      diagnostics: ['Java symbol resolution reached its analysis budget.'] };
+    const coverage = async (fileSkips: string[][]) => (await analyzeWorkspace(java, { analyzeNative: async () => ({
+      sourceHashes, bytes: Buffer.from(JSON.stringify({ ...result, fileSkips }))
+    }) })).languageCoverage![0];
+    const completed = await coverage([['Queued.java', 'analysis-budget']]);
+    assert.equal(completed.status, 'partial');
+    assert.equal(completed.filesVerified, 1);
+    assert.equal(completed.filesSkipped, 1);
+    assert.equal((await coverage([])).status, 'failed');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

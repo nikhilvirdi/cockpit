@@ -156,6 +156,11 @@ export interface LanguageCoverage {
   status: 'complete' | 'partial' | 'failed';
   filesDiscovered: number;
   filesAnalyzed: number;
+  /** Missing from snapshots created before verification was reported separately. */
+  filesVerified?: number;
+  filesExcluded?: number;
+  filesSkipped?: number;
+  edgeCount?: number;
   skippedGroups: { reason: SkipReason; count: number; examples: string[] }[];
   diagnostics: string[];
   failureCode?: string;

@@ -92,6 +92,8 @@ function runAnalyzerContainer(image, args, { mount, signal, timeout, maxOutput =
       if (failure) reject(failure);
       else if (code === 125 || code === 126 || code === 127) reject(new NativeRuntimeError('image_start_failed',
         'Docker could not start the configured local analyzer image. Check its entry point and Docker mount access.'));
+      else if (code === 137) reject(new NativeRuntimeError('analyzer_execution_failed',
+        'The isolated analyzer was killed (exit 137). It may have reached its memory limit.'));
       else if (code !== 0) reject(new NativeRuntimeError('analyzer_execution_failed', 'The isolated analyzer exited unsuccessfully.'));
       else if (!size) reject(new NativeRuntimeError('analyzer_output_invalid', 'The isolated analyzer returned an empty JSON result.'));
       else resolve(Buffer.concat(chunks, size));

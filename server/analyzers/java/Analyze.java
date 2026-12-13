@@ -128,7 +128,7 @@ public final class Analyze {
         if (loc != null) calls.add(Arrays.asList(loc, caller(node), null, kind, "Java symbol resolution is incomplete for this call."));
     }
 
-    private void inspect(CompilationUnit unit) {
+    private boolean inspect(CompilationUnit unit) {
         for (ImportDeclaration imported : unit.getImports()) {
             if (imported.isAsterisk() && !imported.isStatic()) continue;
             String target = imported.getNameAsString();
@@ -151,7 +151,7 @@ public final class Analyze {
         }
         var nodes = new Node.PreOrderIterator(unit);
         while (nodes.hasNext()) {
-            if (expired()) return;
+            if (expired()) return false;
             var node = nodes.next();
             try {
                 switch (node) {
@@ -178,6 +178,7 @@ public final class Analyze {
                 }
             }
         }
+        return true;
     }
 
     private boolean expired() {
@@ -356,12 +357,14 @@ public final class Analyze {
         }
         units.sort(Comparator.comparing(unit -> relative(unit).contains("/src/test/") || relative(unit).startsWith("src/test/")));
         for (CompilationUnit unit : units) {
-            if (expired()) break;
-            inspect(unit);
+            if (expired() || !inspect(unit)) fileSkips.add(List.of(relative(unit), "analysis-budget"));
         }
         Set<String> entryPoints = new TreeSet<>();
         for (CompilationUnit unit : units) {
-            if (expired()) break;
+            if (System.nanoTime() >= deadline) {
+                diagnostics.add("Java entry point detection reached its analysis budget.");
+                break;
+            }
             if (unit.findFirst(MethodDeclaration.class, this::isEntryPoint).isPresent()) entryPoints.add(relative(unit));
         }
         return Map.ofEntries(Map.entry("version", 1), Map.entry("tool", "javaparser 3.27.1"), Map.entry("files", files),

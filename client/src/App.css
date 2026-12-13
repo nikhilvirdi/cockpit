@@ -265,6 +265,9 @@ small { color: var(--muted); }
 .edge-legend { display: flex; align-items: center; gap: 7px; }
 .edge-legend span { width: 18px; border-top: 2px dotted currentColor; }
 .coverage { padding: 5px 15px; font-size: 12px; color: var(--amber); border-bottom: 1px solid var(--border); }
+.coverage-summary { margin: 0 0 5px; padding: 0; list-style: none; color: var(--text); }
+.coverage-summary small { margin-left: 8px; color: var(--muted); }
+.coverage-warning { margin: 4px 0; color: var(--red); }
 .coverage summary, .inspector-details summary { cursor: pointer; }
 .coverage-body { max-height: 29vh; overflow: auto; padding: 7px 0; color: var(--text); }
 .coverage-body > * + * { margin-top: 7px; }
