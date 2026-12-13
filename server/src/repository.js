@@ -12,10 +12,13 @@ function runGit(args, cwd, signal) {
     const child = spawn('git', [
       '-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always',
       '-c', 'http.followRedirects=false', '-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=10',
+      '-c', `core.hooksPath=${windows ? 'NUL' : os.devNull}`, '-c', 'core.fsmonitor=false',
+      '-c', 'submodule.recurse=false', '-c', 'filter.lfs.process=', '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.required=false',
       '-c', 'core.symlinks=false', '-c', 'credential.helper=', '-c', 'credential.interactive=false', ...args
     ], {
-      cwd, windowsHide: true, detached: !windows, stdio: ['ignore', 'pipe', 'ignore'],
-      env: { ...env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: windows ? 'NUL' : os.devNull, GIT_TERMINAL_PROMPT: '0', GIT_TEMPLATE_DIR: '' }
+      cwd, shell: false, windowsHide: true, detached: !windows, stdio: ['ignore', 'pipe', 'ignore'],
+      env: { ...env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: windows ? 'NUL' : os.devNull,
+        GIT_TERMINAL_PROMPT: '0', GIT_TEMPLATE_DIR: '', GIT_LFS_SKIP_SMUDGE: '1' }
     });
     const chunks = [];
     let bytes = 0;
@@ -84,7 +87,7 @@ async function cloneRepository(url, target, { signal, maxFiles, maxBytes, timeou
   }
   timer = setTimeout(watchPack, 200);
   try {
-    await runGit(['clone', '--depth', '1', '--no-tags', '--single-branch', '--no-checkout', '--', url, target], os.tmpdir(), combined);
+    await runGit(['clone', '--depth', '1', '--no-tags', '--single-branch', '--no-checkout', '--no-recurse-submodules', '--', url, target], os.tmpdir(), combined);
     await checkPack();
   } catch (error) {
     if (error.message?.includes('No space left on device') || error.code === 'ENOSPC') {
@@ -111,7 +114,7 @@ async function cloneRepository(url, target, { signal, maxFiles, maxBytes, timeou
   }
   if (!Number.isFinite(bytes) || bytes > maxBytes) throw new IngestionError(413, 'Expanded repository exceeds the maximum size limit.');
   try {
-    await runGit(['checkout', '--detach', '--quiet', 'HEAD'], target, combined);
+    await runGit(['checkout', '--detach', '--quiet', '--no-recurse-submodules', 'HEAD'], target, combined);
   } catch (checkoutError) {
     if (checkoutError.message?.includes('No space left on device') || checkoutError.code === 'ENOSPC') {
       throw new IngestionError(507, 'Insufficient disk space available for checkout.');

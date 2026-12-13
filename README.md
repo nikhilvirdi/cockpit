@@ -89,6 +89,12 @@ Coverage counts discovered files and files with full analysis for each language.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the result protocol and trust boundary.
 
+### Security
+
+GitHub acquisition accepts public `https://github.com/owner/repo` URLs. It isolates Git configuration and disables redirects, hooks, filesystem monitors, submodule recursion, Git LFS filters, and credential prompts. Only HTTPS transport is enabled. Checkout and analysis do not run project builds or scripts. URL tests cover rejected hosts, schemes, userinfo, and paths.
+
+Analyzer containers have no network, use a read-only root and source mount, and run as an unprivileged user. Set `ANALYZER_MEMORY_MIB` (default `1024`, with no additional swap), `ANALYZER_CPUS` (default `2`), `ANALYZER_PIDS_LIMIT` (default `128`), and `ANALYZER_TIMEOUT_MS` (default `45000`) in the server environment. The wall-clock deadline triggers forced container removal. Startup readiness uses its own shorter probe deadline. The timeout test inspects these settings and confirms that the container is removed. Behavior during a Docker daemon outage has not been verified.
+
 ### Public repository corpus
 
 Set `COCKPIT_ANALYZER_IMAGE` to a pinned image for this checkout, run `npm -w core run build`, then run `npm -w @cockpit/server run test:corpus`. The check fetches the exact commits below, reports the graph and reference counts, and fails if an expected result drifts. The fixture preserves the original baseline separately from current expectations. File counts exclude package nodes. Dependency and call counts count distinct graph edges, including call edges with multiple sites. `-- --inspect` prints results without checking expectations.

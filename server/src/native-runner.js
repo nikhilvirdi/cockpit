@@ -3,11 +3,11 @@ const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { NativeRuntimeError, validateImage, requireLocalImage } = require('./docker-runtime');
+const { positiveLimit } = require('./ingestion');
 const { EXCLUDED_DIRECTORIES, isAnalysisInput } = require('@cockpit/core');
 
 const maxResultBytes = Number(process.env.MAX_RESULT_BYTES) || (64 * 1024 * 1024);
 const maxStderr = 128 * 1024;
-const maxTime = 45000;
 const maxSnapshotBytes = Number(process.env.MAX_SNAPSHOT_BYTES) || (500 * 1024 * 1024);
 const maxSnapshotEntries = Number(process.env.MAX_SNAPSHOT_ENTRIES) || 200000;
 let running = 0;
@@ -19,9 +19,21 @@ function reserveAnalyzerSlot() {
   return () => { running--; };
 }
 
-function runAnalyzerContainer(image, args, { mount, signal, timeout = maxTime, maxOutput = maxResultBytes } = {}) {
+function analyzerLimits() {
+  const cpus = Number(process.env.ANALYZER_CPUS || 2);
+  if (!Number.isFinite(cpus) || cpus < 0.01) throw new Error('ANALYZER_CPUS must be a finite number of at least 0.01.');
+  return {
+    memory: `${positiveLimit('ANALYZER_MEMORY_MIB', 1024)}m`,
+    pids: String(positiveLimit('ANALYZER_PIDS_LIMIT', 128)),
+    cpus: String(cpus),
+    timeout: positiveLimit('ANALYZER_TIMEOUT_MS', 45_000, 2 ** 31 - 1),
+  };
+}
+
+function runAnalyzerContainer(image, args, { mount, signal, timeout, maxOutput = maxResultBytes } = {}) {
   validateImage(image);
   signal?.throwIfAborted();
+  const limits = analyzerLimits();
   const name = 'cockpit-native-' + randomUUID();
   // Workspace analysis reserves its slot before copying source. Readiness has no source to copy.
   const release = mount ? undefined : reserveAnalyzerSlot();
@@ -29,7 +41,8 @@ function runAnalyzerContainer(image, args, { mount, signal, timeout = maxTime, m
     const child = spawn('docker', [
       'run', '--rm', '--pull=never', '--name', name,
       '--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
-      '--log-driver=none', '--memory=1g', '--memory-swap=1g', '--pids-limit=128', '--cpus=2',
+      '--log-driver=none', '--memory', limits.memory, '--memory-swap', limits.memory,
+      '--pids-limit', limits.pids, '--cpus', limits.cpus,
       '--user=65532:65532', '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m',
       '--env', 'HOME=/tmp', '--env', 'TMPDIR=/tmp',
       ...(mount ? ['--mount', mount, '--workdir', '/workspace'] : ['--workdir', '/tmp']), image, ...args
@@ -40,20 +53,21 @@ function runAnalyzerContainer(image, args, { mount, signal, timeout = maxTime, m
     let failure;
     let remove;
     let closed = false;
+    const removeContainer = () => new Promise(resolve => {
+      execFile('docker', ['rm', '-f', name], { timeout: 6000, windowsHide: true }, error => resolve(!error));
+    });
     function stop(error) {
       if (failure || closed) return;
       failure = error;
-      remove = new Promise(done => {
-        execFile('docker', ['rm', '-f', name], { timeout: 6000, windowsHide: true }, () => {
-          child.kill();
-          done();
-        });
+      remove = removeContainer().then(removed => {
+        child.kill();
+        return removed;
       });
     }
     const abort = () => stop(signal.reason ?? new Error('Native analysis was canceled.'));
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) abort();
-    const timer = setTimeout(() => stop(new NativeRuntimeError('analyzer_timeout', 'The isolated analyzer timed out.')), timeout);
+    const timer = setTimeout(() => stop(new NativeRuntimeError('analyzer_timeout', 'The isolated analyzer timed out.')), timeout ?? limits.timeout);
     child.stdout.on('data', chunk => {
       size += chunk.length;
       if (size > maxOutput) stop(new NativeRuntimeError('analyzer_output_limit', 'The isolated analyzer exceeded the JSON output limit.'));
@@ -72,7 +86,8 @@ function runAnalyzerContainer(image, args, { mount, signal, timeout = maxTime, m
       closed = true;
       clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
-      await remove;
+      // The Docker client can be canceled while the daemon is still creating the container.
+      if (remove && !await remove) await removeContainer();
       if (failure) reject(failure);
       else if (code === 125 || code === 126 || code === 127) reject(new NativeRuntimeError('image_start_failed',
         'Docker could not start the configured local analyzer image. Check its entry point and Docker mount access.'));

@@ -5,6 +5,22 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { runGit } = require('../src/repository');
 
+test('checkout uses explicit Git acquisition safeguards', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-git-config-'));
+  try {
+    const signal = AbortSignal.timeout(8000);
+    const read = async key => (await runGit(['config', '--get', key], root, signal)).trim();
+    const expected = {
+      'protocol.allow': 'never', 'protocol.https.allow': 'always', 'http.followRedirects': 'false',
+      'core.hooksPath': process.platform === 'win32' ? 'NUL' : '/dev/null', 'core.fsmonitor': 'false',
+      'submodule.recurse': 'false', 'filter.lfs.process': '', 'filter.lfs.smudge': '', 'filter.lfs.required': 'false',
+    };
+    for (const [key, value] of Object.entries(expected)) assert.equal(await read(key), value, key);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 test('canceling Git terminates its subprocess tree before acquisition returns', { timeout: 20000 }, async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-git-test-'));
   const controller = new AbortController();

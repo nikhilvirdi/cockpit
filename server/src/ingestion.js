@@ -23,4 +23,4 @@ function ingestionLimits() {
   };
 }
 
-module.exports = { IngestionError, ingestionLimits };
+module.exports = { IngestionError, ingestionLimits, positiveLimit };

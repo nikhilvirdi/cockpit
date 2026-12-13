@@ -40,17 +40,48 @@ test('analyzer failures, cancellations and timeouts terminate their container', 
   const mount = `type=bind,src=${root},dst=/workspace,readonly`;
   // The test image reads a control file that production snapshots intentionally exclude.
   const run = options => runAnalyzerContainer(process.env.COCKPIT_TEST_TIMEOUT_IMAGE, ['go', '/workspace'], { mount, ...options });
+  const limits = { ANALYZER_MEMORY_MIB: '256', ANALYZER_CPUS: '0.5', ANALYZER_PIDS_LIMIT: '32', ANALYZER_TIMEOUT_MS: '8000' };
+  const previous = Object.fromEntries(Object.keys(limits).map(name => [name, process.env[name]]));
   try {
+    Object.assign(process.env, limits);
     await fs.chmod(root, 0o755);
     await fs.writeFile(mode, 'failure');
     await fs.chmod(mode, 0o644);
     await assert.rejects(run(), /exited unsuccessfully/);
     await fs.writeFile(mode, 'sleep');
     await assert.rejects(run({ signal: AbortSignal.timeout(1500) }), { name: 'TimeoutError' });
-    await assert.rejects(run({ timeout: 1500 }), /analyzer timed out/);
-    const containers = execFileSync('docker', ['ps', '-a', '--filter', 'name=cockpit-native-', '--format', '{{.Mounts}}'], { encoding: 'utf8' });
-    assert.ok(!containers.includes(path.basename(root)));
+    const timedOut = assert.rejects(run(), { code: 'analyzer_timeout' });
+    const deadline = Date.now() + 6000;
+    const fixtureContainer = () => {
+      const rows = execFileSync('docker', ['ps', '-a', '--no-trunc', '--filter', 'name=cockpit-native-',
+        '--format', '{{.ID}} {{.Mounts}}'], { encoding: 'utf8' });
+      return rows.split(/\r?\n/).find(row => row.includes(path.basename(root)))?.split(' ')[0];
+    };
+    let container;
+    while (!container && Date.now() < deadline) {
+      container = fixtureContainer();
+      if (!container) await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    let settings;
+    if (container) {
+      const [details] = JSON.parse(execFileSync('docker', ['inspect', container], { encoding: 'utf8' }));
+      settings = details.HostConfig;
+      assert.equal(details.Mounts.find(mount => mount.Destination === '/workspace')?.RW, false);
+    }
+    await timedOut;
+    assert.ok(settings, 'The timeout fixture reached a running container.');
+    assert.equal(settings.Memory, 256 * 1024 * 1024);
+    assert.equal(settings.MemorySwap, settings.Memory);
+    assert.equal(settings.NanoCpus, 500_000_000);
+    assert.equal(settings.PidsLimit, 32);
+    assert.equal(settings.NetworkMode, 'none');
+    assert.equal(settings.ReadonlyRootfs, true);
+    assert.equal(fixtureContainer(), undefined);
   } finally {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
     await fs.rm(root, { recursive: true, force: true });
   }
 });

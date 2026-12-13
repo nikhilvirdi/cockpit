@@ -41,6 +41,20 @@ async function runTests() {
   console.log(`Running server tests on ${baseUrl}...`);
 
   try {
+    const rejectedUrls = [
+      'http://github.com/owner/repo', 'https://example.invalid/owner/repo', 'https://github.com.example.invalid/owner/repo',
+      'https://user@github.com/owner/repo', 'https://github.com@elsewhere.invalid/owner/repo', 'https://github.com:443/owner/repo',
+      'git@github.com:owner/repo', 'file:///tmp/repo', './repo', 'https://github.com/-option/repo', 'https://github.com/owner/../repo',
+      'https://github.com/owner/%2erepo', 'https://github.com/owner/repo?ref=main', 'https://github.com/owner/repo#main',
+      'https://github.com/owner/repo/tree/main',
+    ];
+    for (const repoUrl of rejectedUrls) {
+      const response = await fetch(`${baseUrl}/api/analyze`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repoUrl }),
+      });
+      assert.strictEqual(response.status, 400, repoUrl);
+      await response.json();
+    }
     // 1. Health check
     const healthRes = await fetch(`${baseUrl}/api/health`);
     assert.strictEqual(healthRes.status, 200, 'Health check should return 200');
@@ -67,13 +81,6 @@ async function runTests() {
       body: JSON.stringify({ repoUrl: 'https://evil.com/repo; rm -rf /' })
     });
     assert.strictEqual(malformedRes.status, 400, 'Malformed URL should return 400');
-    for (const repoUrl of ['git@github.com:owner/repo.git', 'http://github.com/owner/repo', 'file:///workspace',
-      'https://user@github.com/owner/repo', 'https://github.com/-option/repo']) {
-      const response = await fetch(`${baseUrl}/api/analyze`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repoUrl })
-      });
-      assert.strictEqual(response.status, 400);
-    }
     const malformedJson = await fetch(`${baseUrl}/api/analyze`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{'
     });
