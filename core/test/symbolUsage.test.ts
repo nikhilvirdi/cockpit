@@ -66,6 +66,8 @@ export function runSymbolUsageTests() {
   assert.strictEqual(typeUsage.usedInFile, 'src/consumer.ts');
   assert.strictEqual(typeUsage.line, 18);
   assert.strictEqual(typeUsage.typeOnly, true);
+  assert.strictEqual(typeUsage.at?.file, 'src/consumer.ts');
+  assert.strictEqual(typeUsage.declaration?.file, 'src/auth-utils.ts');
   console.log('✓ Type-only usage (verifyUser, typeOnly: true) verified');
 
   // 7. Validate Class Method usage: hashPassword at line 25 -> "AuthService.login"

@@ -4,15 +4,19 @@
   "private": true,
   "main": "src/index.js",
   "scripts": {
+    "predev": "npm --workspace=@cockpit/core run build",
+    "dev": "node src/dev-start.js",
     "start": "node src/index.js",
-    "test": "node --test test/api.test.js test/native-runner.test.js"
+    "test": "node --test test/api.test.js test/native-runner.test.js test/native-startup.test.js test/repository.test.js"
   },
   "dependencies": {
     "@cockpit/core": "*",
-    "adm-zip": "^0.6.1",
     "cors": "^2.8.6",
     "express": "^4.21.2",
     "multer": "^2.4.0",
-    "simple-git": "^4.0.2"
+    "yauzl": "^3.4.0"
+  },
+  "devDependencies": {
+    "adm-zip": "^0.6.1"
   }
 }

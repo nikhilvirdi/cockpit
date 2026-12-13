@@ -7,10 +7,11 @@ import {
   PropertyAccessExpression,
   ElementAccessExpression
 } from 'ts-morph';
-import { GraphNode, GraphEdge, SymbolUsageItem } from './types';
+import { GraphNode, GraphEdge, SourceRange, SymbolUsageItem, sourceRangeKey } from './types';
 import { toPosixPath } from './scanner';
 import { resolveImportTarget } from './resolver';
 import type { TsConfigInfo } from './tsconfig';
+import { sourceRange } from './sourceRange';
 
 /**
  * Determines the nearest enclosing named scope for an AST node:
@@ -129,12 +130,31 @@ export function traceSymbolUsages(
   const visitedKeySet = new Set<string>();
   const referencesByFile = new Map<string, Map<ts.Symbol, Node[]>>();
   const checker = project.getTypeChecker().compilerObject;
+  const declarations = new Map<ts.Symbol, SourceRange | undefined>();
 
-  function recordUsage(item: SymbolUsageItem) {
-    const key = `${item.fromFile}::${item.usedInFile}::${item.importedSymbol}::${item.usedInScope}::${item.line}::${item.typeOnly}`;
+  function declarationFor(binding?: ts.Symbol) {
+    if (!binding) return;
+    const symbol = binding.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(binding) : binding;
+    if (!declarations.has(symbol)) {
+      const candidates = (symbol.declarations ?? []).filter(node => !ts.isSourceFile(node)
+        && projectFilesSet.has(path.resolve(node.getSourceFile().fileName)));
+      const target = symbol.valueDeclaration && candidates.includes(symbol.valueDeclaration) ? symbol.valueDeclaration
+        : candidates.length === 1 ? candidates[0] : undefined;
+      const source = target?.getSourceFile();
+      declarations.set(symbol, source && target && sourceRange(toPosixPath(path.relative(rootDir, source.fileName)),
+        source, target.getStart(source), target.getEnd()));
+    }
+    return declarations.get(symbol);
+  }
+
+  function recordUsage(item: Omit<SymbolUsageItem, 'line' | 'at' | 'declaration'>, occurrence: Node, binding?: ts.Symbol) {
+    const source = occurrence.getSourceFile().compilerNode;
+    const at = sourceRange(item.usedInFile, source, occurrence.getStart(), occurrence.getEnd());
+    const key = JSON.stringify([item.fromFile, item.importedSymbol, item.typeOnly, sourceRangeKey(at)]);
     if (!visitedKeySet.has(key)) {
       visitedKeySet.add(key);
-      usages.push(item);
+      const declaration = declarationFor(binding);
+      usages.push({ ...item, line: at.startLine + 1, at, ...(declaration && { declaration }) });
     }
   }
 
@@ -207,25 +227,22 @@ export function traceSymbolUsages(
               fromFile: toFile,
               usedInFile: fromFile,
               usedInScope: '<module>',
-              line: ref.getStartLineNumber(),
               typeOnly: isTypeOnly,
               note: alias ? `Re-exported as ${alias}` : 'Re-exported'
-            });
+            }, ref, idNode.getSymbol()?.compilerSymbol);
             continue;
           }
 
           const scope = getEnclosingScopeName(ref);
           const typeOnly = isTypeOnlyReference(ref, isTypeOnly);
-          const line = ref.getStartLineNumber();
 
           recordUsage({
             importedSymbol,
             fromFile: toFile,
             usedInFile: fromFile,
             usedInScope: scope,
-            line,
             typeOnly
-          });
+          }, ref, idNode.getSymbol()?.compilerSymbol);
         }
       }
 
@@ -244,16 +261,14 @@ export function traceSymbolUsages(
 
           const scope = getEnclosingScopeName(ref);
           const typeOnly = isTypeOnlyReference(ref, isTypeOnly);
-          const line = ref.getStartLineNumber();
 
           recordUsage({
             importedSymbol,
             fromFile: toFile,
             usedInFile: fromFile,
             usedInScope: scope,
-            line,
             typeOnly
-          });
+          }, ref, idNode.getSymbol()?.compilerSymbol);
         }
       }
 
@@ -276,16 +291,14 @@ export function traceSymbolUsages(
             const importedSymbol = propAccess.getName();
             const scope = getEnclosingScopeName(propAccess);
             const typeOnly = isTypeOnlyReference(propAccess, isTypeOnly);
-            const line = propAccess.getStartLineNumber();
 
             recordUsage({
               importedSymbol,
               fromFile: toFile,
               usedInFile: fromFile,
               usedInScope: scope,
-              line,
               typeOnly
-            });
+            }, propAccess, propAccess.getNameNode().getSymbol()?.compilerSymbol);
           } else if (parent && Node.isElementAccessExpression(parent) && parent.getExpression() === ref) {
             // Bracket access: utils['hashPassword']
             const elemAccess = parent as ElementAccessExpression;
@@ -294,43 +307,37 @@ export function traceSymbolUsages(
               const importedSymbol = arg.getLiteralValue();
               const scope = getEnclosingScopeName(elemAccess);
               const typeOnly = isTypeOnlyReference(elemAccess, isTypeOnly);
-              const line = elemAccess.getStartLineNumber();
 
               recordUsage({
                 importedSymbol,
                 fromFile: toFile,
                 usedInFile: fromFile,
                 usedInScope: scope,
-                line,
                 typeOnly
-              });
+              }, elemAccess, checker.getPropertyOfType(checker.getTypeAtLocation(ref.compilerNode), importedSymbol));
             } else {
               const scope = getEnclosingScopeName(elemAccess);
-              const line = elemAccess.getStartLineNumber();
               recordUsage({
                 importedSymbol: '<dynamic>',
                 fromFile: toFile,
                 usedInFile: fromFile,
                 usedInScope: scope,
-                line,
                 typeOnly: false,
                 note: `${elemAccess.getText()} — dynamic member access`
-              });
+              }, elemAccess);
             }
           } else {
             // Whole namespace used
             const scope = getEnclosingScopeName(ref);
             const typeOnly = isTypeOnlyReference(ref, isTypeOnly);
-            const line = ref.getStartLineNumber();
 
             recordUsage({
               importedSymbol: '*',
               fromFile: toFile,
               usedInFile: fromFile,
               usedInScope: scope,
-              line,
               typeOnly
-            });
+            }, ref);
           }
         }
       }
@@ -358,7 +365,6 @@ export function traceSymbolUsages(
       for (const namedExport of exportDecl.getNamedExports()) {
         const importedSymbol = namedExport.getName();
         const alias = namedExport.getAliasNode()?.getText();
-        const line = namedExport.getStartLineNumber();
         const typeOnly = isTypeOnlyExport || namedExport.isTypeOnly();
 
         recordUsage({
@@ -366,20 +372,21 @@ export function traceSymbolUsages(
           fromFile: toFile,
           usedInFile: fromFile,
           usedInScope: '<module>',
-          line,
           typeOnly,
           note: alias ? `Re-exported as ${alias}` : 'Re-exported'
-        });
+        }, namedExport.getNameNode(), checker.getExportSpecifierLocalTargetSymbol(namedExport.compilerNode));
       }
     }
   }
 
-  // Sort usages deterministically: usedInFile, line, importedSymbol, usedInScope
+  // Sort usages deterministically by source position, then symbol and scope.
   usages.sort((a, b) => {
     const fileDiff = a.usedInFile.localeCompare(b.usedInFile);
     if (fileDiff !== 0) return fileDiff;
     const lineDiff = a.line - b.line;
     if (lineDiff !== 0) return lineDiff;
+    const columnDiff = (a.at?.startColumn ?? 0) - (b.at?.startColumn ?? 0);
+    if (columnDiff !== 0) return columnDiff;
     const symDiff = a.importedSymbol.localeCompare(b.importedSymbol);
     if (symDiff !== 0) return symDiff;
     return a.usedInScope.localeCompare(b.usedInScope);

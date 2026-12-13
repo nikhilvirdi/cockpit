@@ -3,6 +3,7 @@ import { isCommonJsRequire } from './commonJs';
 import { Project, ts } from 'ts-morph';
 import type { CallEvidence, CallableNode, FunctionCallEdge, FunctionGraph, GraphNode, SourceRange } from './types';
 import { toPosixPath } from './scanner';
+import { sourceRange } from './sourceRange';
 
 type Call = ts.CallExpression | ts.NewExpression;
 type Callable = ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration
@@ -56,12 +57,6 @@ function callableKind(node: Callable): CallableNode['kind'] {
 function canConstruct(node: ts.Node): boolean {
   return (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node))
     && !node.asteriskToken && !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Async);
-}
-
-function sourceRange(file: string, source: ts.SourceFile, start: number, end: number): SourceRange {
-  const first = source.getLineAndCharacterOfPosition(start);
-  const last = source.getLineAndCharacterOfPosition(end);
-  return { file, startLine: first.line, startColumn: first.character, endLine: last.line, endColumn: last.character };
 }
 
 function atNode(file: string, node: ts.Node): SourceRange {

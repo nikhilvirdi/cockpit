@@ -1,10 +1,13 @@
 import * as path from 'path';
+import { isBuiltin } from 'node:module';
 import { Project, SyntaxKind, Node, ts } from 'ts-morph';
-import { DependencyGraph, GraphEdge, GraphNode, GraphEngineOptions } from './types';
+import { DependencyGraph, DependencyIssue, ExternalImport, GraphEdge, GraphNode, GraphEngineOptions } from './types';
 import { walkDirectory, toPosixPath, SUPPORTED_EXTENSIONS, isSourceFile } from './scanner';
 import { loadTsConfig, loadTsConfigForFile, TsConfigInfo } from './tsconfig';
 import { resolveImportTarget } from './resolver';
 import { isCommonJsRequire } from './commonJs';
+import { sourceRange } from './sourceRange';
+import { externalPackages } from './externalPackages';
 
 const graphProjects = new WeakMap<DependencyGraph, {
   project: Project;
@@ -98,20 +101,26 @@ export function buildDependencyGraph(targetPath: string, options?: GraphEngineOp
   nodes.sort((a, b) => a.id.localeCompare(b.id));
 
   // Extract imports and requires, resolve targets to build edges
-  const edges: GraphEdge[] = [];
-  const edgeKeySet = new Set<string>();
+  const edgesByPair = new Map<string, GraphEdge>();
+  const dependencyIssues: DependencyIssue[] = [];
+  const externalImports: ExternalImport[] = [];
+  const externalPackageName = externalPackages(rootDir, projectFilesSet);
   const checker = project.getTypeChecker().compilerObject;
 
   for (const sourceFile of project.getSourceFiles()) {
     const fromFilePath = path.resolve(sourceFile.getFilePath());
     const fromRelative = toPosixPath(path.relative(rootDir, fromFilePath));
-    const rawSpecifiers: string[] = [];
+    const config = fileConfigs.get(fromFilePath);
+    const configFile = config?.configPath && toPosixPath(path.relative(rootDir, config.configPath));
+    const configurations = configFile && !configFile.startsWith('../') && !path.isAbsolute(configFile) ? [configFile] : undefined;
+    const rawSpecifiers: { specifier: string; site: Node; literal?: Node }[] = [];
+    const rangeOf = (node: Node) => sourceRange(fromRelative, sourceFile.compilerNode, node.getStart(), node.getEnd());
 
     // Static imports: import ... from '...' and import '...'
     for (const importDecl of sourceFile.getImportDeclarations()) {
       const specifier = importDecl.getModuleSpecifierValue();
       if (specifier) {
-        rawSpecifiers.push(specifier);
+        rawSpecifiers.push({ specifier, site: importDecl, literal: importDecl.getModuleSpecifier() });
       }
     }
 
@@ -119,7 +128,7 @@ export function buildDependencyGraph(targetPath: string, options?: GraphEngineOp
     for (const exportDecl of sourceFile.getExportDeclarations()) {
       const specifier = exportDecl.getModuleSpecifierValue();
       if (specifier) {
-        rawSpecifiers.push(specifier);
+        rawSpecifiers.push({ specifier, site: exportDecl, literal: exportDecl.getModuleSpecifier() });
       }
     }
 
@@ -132,65 +141,58 @@ export function buildDependencyGraph(targetPath: string, options?: GraphEngineOp
           const rawText = expr.getText();
           const clean = rawText.replace(/^['"`]|['"`]$/g, '').trim();
           if (clean) {
-            rawSpecifiers.push(clean);
+            rawSpecifiers.push({ specifier: clean, site: importEquals, literal: expr });
           }
         }
       }
     }
 
-    // Call expressions: require('...') and dynamic import(...) check
+    // Literal require('...') and import('...') calls contribute file dependencies.
     for (const callExpr of sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)) {
       const expr = callExpr.getExpression();
-
-      // Dynamic import(): import('...')
-      // TODO: Dynamic import() support can be added in a future phase.
-      if (expr.getKind() === SyntaxKind.ImportKeyword || expr.getText() === 'import') {
-        // Flagged as TODO, skip for v1 without failing
-        continue;
-      }
-
-      // CommonJS require('...')
-      if (isCommonJsRequire(expr.compilerNode, checker)) {
-        const args = callExpr.getArguments();
-        if (args.length > 0) {
-          const firstArg = args[0];
-          if (Node.isStringLiteral(firstArg) || Node.isNoSubstitutionTemplateLiteral(firstArg)) {
-            const val = firstArg.getLiteralValue();
-            if (val) {
-              rawSpecifiers.push(val);
-            }
-          }
+      if (expr.getKind() === SyntaxKind.ImportKeyword || isCommonJsRequire(expr.compilerNode, checker)) {
+        const [argument] = callExpr.getArguments();
+        if (Node.isStringLiteral(argument) || Node.isNoSubstitutionTemplateLiteral(argument)) {
+          rawSpecifiers.push({ specifier: argument.getLiteralValue(), site: callExpr, literal: argument });
+        } else {
+          dependencyIssues.push({ at: rangeOf(callExpr), kind: 'import', reason: 'The module path is computed at runtime.' });
         }
       }
     }
 
     // Resolve each specifier to a project file
-    for (const specifier of rawSpecifiers) {
+    rawSpecifiers.sort((a, b) => a.site.getStart() - b.site.getStart());
+    for (const { specifier, site, literal } of rawSpecifiers) {
       const resolvedTarget = resolveImportTarget({
         rootDir,
         fromFilePath,
         specifier,
-        tsConfigInfo: fileConfigs.get(fromFilePath),
+        tsConfigInfo: config,
         projectFilesSet
       });
 
       if (resolvedTarget) {
         const toRelative = toPosixPath(path.relative(rootDir, resolvedTarget));
 
-        // Skip self-references if any, and deduplicate edges
-        const edgeKey = `${fromRelative}->${toRelative}`;
-        if (!edgeKeySet.has(edgeKey)) {
-          edgeKeySet.add(edgeKey);
-          edges.push({
-            from: fromRelative,
-            to: toRelative
-          });
-        }
+        const edgeKey = JSON.stringify([fromRelative, toRelative]);
+        const evidence = rangeOf(site);
+        const existing = edgesByPair.get(edgeKey);
+        if (existing) existing.evidence!.push(evidence);
+        else edgesByPair.set(edgeKey, { from: fromRelative, to: toRelative, kind: 'import', evidence: [evidence],
+          ...(configurations && { configurations }) });
+      } else if (!isBuiltin(specifier)) {
+        const declarations = literal && checker.getSymbolAtLocation(literal.compilerNode)?.declarations;
+        const packageName = externalPackageName(fromFilePath, specifier, config,
+          declarations ? declarations.map(declaration => declaration.getSourceFile().fileName) : []);
+        if (packageName) externalImports.push({ at: rangeOf(site), specifier: specifier.slice(0, 1024), packageName });
+        if (!declarations?.length) dependencyIssues.push({ at: rangeOf(site), kind: 'import', specifier: specifier.slice(0, 1024),
+          reason: 'The module could not be resolved with the source and configuration in this workspace.' });
       }
     }
   }
 
   // Sort edges deterministically by from, then by to
+  const edges = [...edgesByPair.values()];
   edges.sort((a, b) => {
     const fromDiff = a.from.localeCompare(b.from);
     if (fromDiff !== 0) return fromDiff;
@@ -199,7 +201,10 @@ export function buildDependencyGraph(targetPath: string, options?: GraphEngineOp
 
   const graph: DependencyGraph = {
     nodes,
-    edges
+    edges,
+    ...(externalImports.length && { externalImports }),
+    ...(dependencyIssues.length && { dependencyIssues: dependencyIssues.sort((a, b) =>
+      a.at.file.localeCompare(b.at.file) || a.at.startLine - b.at.startLine || a.at.startColumn - b.at.startColumn) })
   };
   graphProjects.set(graph, context);
 

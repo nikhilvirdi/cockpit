@@ -1,9 +1,11 @@
 import * as path from 'path';
 import { analyzeDependencyGraph, detectCycles } from './analysis';
 import { buildDependencyGraph } from './engine';
-import { toPosixPath, walkDirectory } from './scanner';
+import { isSourceFile, toPosixPath, walkDirectory } from './scanner';
+import { exclusionReport } from './exclusions';
+import type { AnalysisExclusion } from './exclusions';
 import { languageOf } from './sourceKinds';
-import { emptyNative, normalizeNative } from './native';
+import { emptyNative, NativeAnalysisError, normalizeNative } from './native';
 import type { NativeGraph, NativeLanguage, NativeProvider } from './native';
 import type { AnalyzedGraph, FunctionGraph, GraphEdge, GraphNode, LanguageCoverage } from './types';
 
@@ -18,6 +20,8 @@ function merge(base: AnalyzedGraph, results: NativeGraph[], failedJs: LanguageCo
     diagnostics: [...base.functionGraph.diagnostics]
   };
   const coverage: LanguageCoverage[] = [...failedJs];
+  const dependencyIssues = [...(base.dependencyIssues ?? [])];
+  const externalImports = [...(base.externalImports ?? [])];
   const jsLanguages = new Set(base.nodes.filter(node => !node.language).map(node => languageOf(node.id)));
   for (const language of jsLanguages) {
     if (language !== 'javascript' && language !== 'typescript') continue;
@@ -25,6 +29,8 @@ function merge(base: AnalyzedGraph, results: NativeGraph[], failedJs: LanguageCo
   }
   for (const result of results) {
     coverage.push(...result.coverage);
+    for (const issue of result.dependencyIssues) dependencyIssues.push(issue);
+    for (const imported of result.externalImports) externalImports.push(imported);
     for (const node of result.nodes) {
       nodeById.set(node.id, { ...node, path: node.kind === 'package' ? node.path : node.id });
     }
@@ -46,13 +52,22 @@ function merge(base: AnalyzedGraph, results: NativeGraph[], failedJs: LanguageCo
   functions.coverage = coverage.every(item => item.status === 'unavailable') ? 'unavailable'
     : coverage.every(item => item.status === 'complete') ? 'complete' : 'partial';
   return { nodes, edges, symbolUsage: base.symbolUsage, analysis: { cycles: detectCycles(nodes, edges) },
+    ...(externalImports.length && { externalImports: externalImports.sort((a, b) =>
+      a.at.file.localeCompare(b.at.file) || a.at.startLine - b.at.startLine || a.at.startColumn - b.at.startColumn
+      || a.packageName.localeCompare(b.packageName)) }),
+    ...(dependencyIssues.length && { dependencyIssues: dependencyIssues.sort((a, b) =>
+      a.at.file.localeCompare(b.at.file) || a.at.startLine - b.at.startLine || a.at.startColumn - b.at.startColumn) }),
     functionGraph: functions, languageCoverage: coverage.sort((a, b) =>
       a.language.localeCompare(b.language) || a.root.localeCompare(b.root)) };
 }
-export async function analyzeWorkspace(root: string, options: { analyzeNative?: NativeProvider; signal?: AbortSignal } = {}): Promise<AnalyzedGraph> {
+export async function analyzeWorkspace(root: string, options: {
+  analyzeNative?: NativeProvider; signal?: AbortSignal; initialExclusions?: AnalysisExclusion[];
+} = {}): Promise<AnalyzedGraph> {
   const workspace = path.resolve(root);
   options.signal?.throwIfAborted();
-  const paths = walkDirectory(workspace).sort();
+  const exclusions = exclusionReport();
+  exclusions.merge(options.initialExclusions ?? []);
+  const paths = walkDirectory(workspace, isSourceFile, exclusions.add).sort();
   const groups = new Map<NativeLanguage, GraphNode[]>();
   for (const file of paths) {
     const mode = languageOf(file);
@@ -93,20 +108,25 @@ export async function analyzeWorkspace(root: string, options: { analyzeNative?: 
       output = await options.analyzeNative?.(workspace, language, options.signal);
     } catch (error) {
       if (options.signal?.aborted) throw error;
-      const message = error instanceof Error && !('code' in error) && !error.message.includes(workspace)
+      const message = error instanceof NativeAnalysisError ||
+        (error instanceof Error && !('code' in error) && !error.message.includes(workspace))
         ? error.message : 'The isolated analyzer could not run.';
       results.push(emptyNative(files, language, message));
       continue;
     }
     if (!output) {
-      results.push(emptyNative(files, language, 'Configure the Cockpit native analyzer image to analyze this language.'));
+      results.push(emptyNative(files, language,
+        'Configure the Cockpit native analyzer image, or run npm run start:server for development.'));
       continue;
     }
     try {
       results.push(normalizeNative(workspace, language, files, output));
-    } catch {
-      results.push(emptyNative(files, language, 'The isolated analyzer returned an invalid or incompatible result.'));
+    } catch (error) {
+      results.push(emptyNative(files, language, error instanceof NativeAnalysisError ? error.message
+        : 'The isolated analyzer returned an invalid result.'));
     }
   }
-  return merge(base, results, failedJs, options.signal);
+  const graph = merge(base, results, failedJs, options.signal);
+  const skipped = exclusions.groups();
+  return skipped.length ? { ...graph, exclusions: skipped } : graph;
 }

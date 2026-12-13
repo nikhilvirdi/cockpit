@@ -3,17 +3,34 @@ const http = require('http');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const AdmZip = require('adm-zip');
-const git = require('simple-git');
-const originalGit = git.simpleGit;
+const { sourceRangeKey } = require('@cockpit/core');
+const acquisition = require('../src/repository');
 const fixture = path.resolve(__dirname, '../../core/test/fixtures/multilang');
 const fixtureUrl = 'https://github.com/cockpit-test/native-fixture.git';
-// Exercise the GitHub route with a repeatable checkout containing an mixed-language source.
-require.cache[require.resolve('simple-git')].exports = { ...git, simpleGit: (...args) => ({
-  clone: (url, target, options) => url === fixtureUrl ? fs.cp(fixture, target, { recursive: true })
-    : originalGit(...args).clone(url, target, options)
-}) };
+const fixtureCommit = '9876543210abcdef9876543210abcdef98765432';
+const blockedUrl = 'https://github.com/cockpit-test/waiting.git';
+let reportBlocked;
+// Keep the mixed fixture deterministic while using the real Git path for public URL failures.
+require.cache[require.resolve('../src/repository')].exports = { ...acquisition, cloneRepository: async (url, target, options) => {
+  if (url === fixtureUrl) {
+    assert.equal(options.maxFiles, 5000);
+    assert.equal(options.maxBytes, 50 * 1024 * 1024);
+    assert.equal(options.timeoutMs, 60_000);
+    await fs.cp(fixture, target, { recursive: true });
+    return fixtureCommit;
+  }
+  if (url === blockedUrl) {
+    reportBlocked?.(target, options.signal);
+    await new Promise((_, reject) => {
+      if (options.signal.aborted) reject(options.signal.reason);
+      else options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+    });
+    return;
+  }
+  return acquisition.cloneRepository(url, target, options);
+} };
 const app = require('../src/index');
-require.cache[require.resolve('simple-git')].exports = git;
+require.cache[require.resolve('../src/repository')].exports = acquisition;
 
 async function runTests() {
   const server = http.createServer(app);
@@ -30,6 +47,9 @@ async function runTests() {
     const healthJson = await healthRes.json();
     assert.strictEqual(healthJson.status, 'ok');
     console.log('✓ Health check passed');
+    const nativeHealth = await fetch(`${baseUrl}/api/health/native`);
+    assert.strictEqual(nativeHealth.status, 503);
+    assert.strictEqual((await nativeHealth.json()).code, 'image_not_configured');
 
     // 2. Reject missing body on /api/analyze
     const emptyRes = await fetch(`${baseUrl}/api/analyze`, {
@@ -47,6 +67,18 @@ async function runTests() {
       body: JSON.stringify({ repoUrl: 'https://evil.com/repo; rm -rf /' })
     });
     assert.strictEqual(malformedRes.status, 400, 'Malformed URL should return 400');
+    for (const repoUrl of ['git@github.com:owner/repo.git', 'http://github.com/owner/repo', 'file:///workspace',
+      'https://user@github.com/owner/repo', 'https://github.com/-option/repo']) {
+      const response = await fetch(`${baseUrl}/api/analyze`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repoUrl })
+      });
+      assert.strictEqual(response.status, 400);
+    }
+    const malformedJson = await fetch(`${baseUrl}/api/analyze`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{'
+    });
+    assert.strictEqual(malformedJson.status, 400);
+    assert.deepStrictEqual(await malformedJson.json(), { error: 'Invalid JSON request body.' });
     console.log('✓ Rejection of malformed URL passed (400)');
 
     // 4. Non-existent GitHub repository (422)
@@ -90,11 +122,69 @@ async function runTests() {
     assert.strictEqual(slipRes.status, 400, 'Zip-slip attempt should be rejected with 400');
     console.log('✓ Zip-slip path traversal attempt rejected (400)');
 
+    const linkZip = new AdmZip();
+    linkZip.addFile('link.ts', Buffer.from('../outside.ts'));
+    const symlink = linkZip.toBuffer();
+    const centralLink = symlink.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    symlink.writeUInt32LE((0o120777 << 16) >>> 0, centralLink + 38);
+    const storedZip = new AdmZip();
+    storedZip.addFile('misreported.ts', Buffer.from('export function example() {}'));
+    storedZip.getEntries()[0].header.method = 0;
+    const forged = storedZip.toBuffer();
+    const central = forged.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    assert.strictEqual(forged.readUInt16LE(central + 10), 0, 'The fixture must use the stored-entry path');
+    forged.writeUInt32LE(0, central + 24);
+    const wrongChecksum = Buffer.from(symlink);
+    wrongChecksum.writeUInt32LE((0o100644 << 16) >>> 0, centralLink + 38);
+    wrongChecksum.writeUInt32LE((wrongChecksum.readUInt32LE(centralLink + 16) ^ 1) >>> 0, centralLink + 16);
+    for (const bytes of [symlink, forged, wrongChecksum]) {
+      const form = new FormData();
+      form.append('bundle', new Blob([bytes]), 'unsafe.zip');
+      const response = await fetch(`${baseUrl}/api/analyze-upload`, { method: 'POST', body: form });
+      assert.strictEqual(response.status, 400, await response.text());
+    }
+
+    const controllers = [new AbortController(), new AbortController()];
+    const held = [];
+    const entered = new Promise(resolve => { reportBlocked = (target, signal) => {
+      held.push({ target, signal });
+      if (held.length === 2) resolve();
+    }; });
+    const submit = signal => fetch(`${baseUrl}/api/analyze`, {
+      method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repoUrl: blockedUrl })
+    });
+    const inFlight = controllers.map(controller => submit(controller.signal).catch(error => error));
+    let enteredTimeout;
+    try {
+      await Promise.race([entered, new Promise((_, reject) => {
+        enteredTimeout = setTimeout(() => reject(new Error('Both clone requests must reach acquisition.')), 5000);
+      })]);
+      const rejected = await submit(AbortSignal.timeout(5000));
+      assert.strictEqual(rejected.status, 503);
+      assert.strictEqual((await fetch(`${baseUrl}/api/health`)).status, 200);
+    } finally {
+      clearTimeout(enteredTimeout);
+      controllers.forEach(controller => controller.abort());
+      await Promise.all(inFlight);
+    }
+    for (const item of held) {
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline) {
+        const exists = await fs.stat(item.target).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
+        if (item.signal.aborted && !exists) break;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      assert.ok(item.signal.aborted);
+      await assert.rejects(fs.stat(item.target), { code: 'ENOENT' });
+    }
+
     // 8. Upload endpoint: valid zip upload of a project
     const validZip = new AdmZip();
     validZip.addFile('tsconfig.json', Buffer.from(JSON.stringify({ compilerOptions: { paths: { '@util': ['./src/util'] } } })));
-    validZip.addFile('src/index.ts', Buffer.from("import { util } from '@util';\nexport const entry = () => util() + util();"));
+    validZip.addFile('src/index.ts', Buffer.from("\uFEFFimport { util } from '@util';\r\nexport const entry = () => util() + util();"));
     validZip.addFile('src/util.ts', Buffer.from("import { entry } from './index';\nexport function util(): number { return entry(); }"));
+    validZip.addFile('dist/generated.ts', Buffer.from('export const skipped = true;'));
+    validZip.addFile('notes.txt', Buffer.from('Excluded fixture input'));
     const validBuffer = validZip.toBuffer();
 
     const validFormData = new FormData();
@@ -106,18 +196,28 @@ async function runTests() {
     });
     assert.strictEqual(validUploadRes.status, 200, `Valid zip upload should return 200, got ${validUploadRes.status}`);
     const validData = await validUploadRes.json();
-    assert.deepStrictEqual(Object.keys(validData).sort(), ['analysis', 'edges', 'functionGraph', 'nodes', 'symbolUsage']);
+    assert.deepStrictEqual(validData.source, { kind: 'upload' });
+    assert.deepStrictEqual(validData.exclusions, [
+      { kind: 'directory', count: 1, examples: ['dist'] },
+      { kind: 'unsupported', count: 1, examples: ['notes.txt'] },
+    ]);
     assert.deepStrictEqual(validData.nodes.map(node => node.id), ['src/index.ts', 'src/util.ts']);
     assert.ok(validData.nodes.every(node => node.path === node.id));
-    assert.deepStrictEqual(validData.edges, [
+    assert.deepStrictEqual(validData.edges.map(({ from, to }) => ({ from, to })), [
       { from: 'src/index.ts', to: 'src/util.ts' },
       { from: 'src/util.ts', to: 'src/index.ts' }
     ]);
+    assert.ok(validData.edges.every(edge => edge.kind === 'import' && edge.evidence.length === 1));
+    assert.equal(validData.sourceExcerpts[sourceRangeKey(validData.edges[0].evidence[0])], "import { util } from '@util';");
     assert.deepStrictEqual(validData.analysis, { cycles: [['src/index.ts', 'src/util.ts']] });
     assert.ok(validData.symbolUsage.some(usage =>
       usage.importedSymbol === 'util' && usage.usedInFile === 'src/index.ts' &&
       usage.fromFile === 'src/util.ts' && usage.usedInScope === 'entry' && usage.line === 2
     ), 'Should include symbol-reference evidence for the importing file');
+    const sameLine = validData.symbolUsage.filter(usage => usage.importedSymbol === 'util' && usage.usedInFile === 'src/index.ts');
+    assert.deepStrictEqual(sameLine.map(usage => usage.at.startColumn), [27, 36]);
+    assert.ok(sameLine.every(usage => usage.declaration.file === 'src/util.ts'));
+    assert.ok(sameLine.every(usage => validData.sourceExcerpts[sourceRangeKey(usage.at)] === 'util'));
     const { functionGraph } = validData;
     assert.strictEqual(functionGraph.coverage, 'complete');
     assert.strictEqual(functionGraph.nodes.length, 2);
@@ -127,6 +227,7 @@ async function runTests() {
     const invocation = functionGraph.edges.find(edge => edge.caller === entry.id && edge.callee === util.id);
     assert.deepStrictEqual(invocation.sites.map(site => site.at.startColumn), [27, 36]);
     assert.ok(invocation.sites.every(site => site.at.file === 'src/index.ts' && site.target.file === 'src/util.ts'));
+    assert.ok(invocation.sites.every(site => validData.sourceExcerpts[sourceRangeKey(site.at)] === 'util()'));
     console.log('✓ Valid zip upload returned the file cycle, symbol references, and both call sites');
 
     const shadowed = new AdmZip();
@@ -140,7 +241,7 @@ async function runTests() {
     const shadowResponse = await fetch(`${baseUrl}/api/analyze-upload`, { method: 'POST', body: shadowForm });
     assert.strictEqual(shadowResponse.status, 200);
     const shadowGraph = await shadowResponse.json();
-    assert.deepStrictEqual(shadowGraph.edges, [
+    assert.deepStrictEqual(shadowGraph.edges.map(({ from, to }) => ({ from, to })), [
       { from: 'esm.ts', to: 'target.js' }, { from: 'legitimate.cjs', to: 'target.js' }
     ]);
     const shadowedFunction = shadowGraph.functionGraph.nodes.find(node => node.name === 'require' && node.file === 'local.js');
@@ -159,7 +260,7 @@ async function runTests() {
       assert.ok(graph.languageCoverage.some(item => item.language === 'python'
         && item.status === 'unavailable' && item.diagnostics.some(message => message.includes('native analyzer image'))));
       assert.ok(!graph.nodes.some(node => node.kind === 'package'));
-      assert.deepStrictEqual(graph.edges, [{ from: 'main.ts', to: 'helper.ts' }]);
+      assert.deepStrictEqual(graph.edges.map(({ from, to }) => ({ from, to })), [{ from: 'main.ts', to: 'helper.ts' }]);
       assert.ok(graph.functionGraph.nodes.length > 0);
       assert.ok(graph.functionGraph.nodes.every(node => ['typescript', 'javascript'].includes(node.language)));
     }
@@ -169,11 +270,18 @@ async function runTests() {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repoUrl: fixtureUrl })
     });
     assert.strictEqual(checkout.status, 200);
-    assertUnavailable(await checkout.json());
+    const checkoutGraph = await checkout.json();
+    assertUnavailable(checkoutGraph);
+    assert.deepStrictEqual(checkoutGraph.source, {
+      kind: 'github', url: 'https://github.com/cockpit-test/native-fixture', commit: fixtureCommit,
+    });
     if (process.env.COCKPIT_TEST_ANALYZER_IMAGE) {
       const previous = process.env.COCKPIT_ANALYZER_IMAGE;
       process.env.COCKPIT_ANALYZER_IMAGE = process.env.COCKPIT_TEST_ANALYZER_IMAGE;
       try {
+        const ready = await fetch(`${baseUrl}/api/health/native`);
+        assert.strictEqual(ready.status, 200, await ready.clone().text());
+        assert.deepStrictEqual(await ready.json(), { status: 'ready' });
         const form = new FormData();
         form.append('bundle', new Blob([mixedZip.toBuffer()]), 'controlled.zip');
         const results = await Promise.all([
@@ -221,22 +329,31 @@ async function runTests() {
       }
     }
 
-    // 9. Upload endpoint: reject zip exceeding file count cap (413)
-    const tooManyFilesZip = new AdmZip();
+    // 9. Upload endpoint: enforce the default entry and expanded byte limits.
+    const largeFilesZip = new AdmZip();
     for (let i = 0; i <= 5000; i++) {
-      tooManyFilesZip.addFile(`file_${i}.ts`, Buffer.from(''));
+      largeFilesZip.addFile(`pkg/mod_${i}.py`, Buffer.from('# file'));
     }
-    const tooManyBuffer = tooManyFilesZip.toBuffer();
-    const tooManyFormData = new FormData();
-    tooManyFormData.append('bundle', new Blob([tooManyBuffer], { type: 'application/zip' }), 'too-many.zip');
-    const tooManyRes = await fetch(`${baseUrl}/api/analyze-upload`, {
+    const largeFilesBuffer = largeFilesZip.toBuffer();
+    const largeFilesFormData = new FormData();
+    largeFilesFormData.append('bundle', new Blob([largeFilesBuffer], { type: 'application/zip' }), 'large-files.zip');
+    const largeFilesRes = await fetch(`${baseUrl}/api/analyze-upload`, {
       method: 'POST',
-      body: tooManyFormData
+      body: largeFilesFormData
     });
-    assert.strictEqual(tooManyRes.status, 413, 'Zip with >5000 files should be rejected with 413');
-    const tooManyJson = await tooManyRes.json();
-    assert.ok(tooManyJson.error.includes('too many files'), 'Error message should mention too many files');
-    console.log('✓ File count limit cap rejected cleanly (413)');
+    assert.strictEqual(largeFilesRes.status, 413, 'Zip with >5000 entries should be rejected');
+    assert.match((await largeFilesRes.json()).error, /too many entries/);
+
+    const large50MbZip = new AdmZip();
+    large50MbZip.addFile('pkg/large.py', Buffer.alloc(52 * 1024 * 1024, '# big file\n'));
+    const large50MbFormData = new FormData();
+    large50MbFormData.append('bundle', new Blob([large50MbZip.toBuffer()], { type: 'application/zip' }), 'large-50mb.zip');
+    const large50MbRes = await fetch(`${baseUrl}/api/analyze-upload`, {
+      method: 'POST',
+      body: large50MbFormData
+    });
+    assert.strictEqual(large50MbRes.status, 413, 'Zip expanding beyond 50 MiB should be rejected');
+    assert.match((await large50MbRes.json()).error, /Expanded zip/);
 
     // 10. Upload endpoint: reject file exceeding size cap (413)
     // Spawn temporary app instance with lower size cap to test multer rejection cleanly
@@ -260,7 +377,8 @@ async function runTests() {
       assert.ok(oversizedJson.error.includes('exceeds the maximum size limit'), 'Error message should mention size limit');
       console.log('✓ File size limit cap rejected cleanly (413)');
       const expandedZip = new AdmZip();
-      expandedZip.addFile('expanded.py', Buffer.alloc(2048, 'x'));
+      expandedZip.addFile('first.py', Buffer.alloc(700, 'x'));
+      expandedZip.addFile('second.py', Buffer.alloc(700, 'x'));
       const expandedForm = new FormData();
       expandedForm.append('bundle', new Blob([expandedZip.toBuffer()], { type: 'application/zip' }), 'expanded.zip');
       const expandedRes = await fetch(`${lowCapUrl}/api/analyze-upload`, { method: 'POST', body: expandedForm });

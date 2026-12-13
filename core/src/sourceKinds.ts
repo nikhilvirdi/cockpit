@@ -18,7 +18,9 @@ export function languageOf(name: string): Language | undefined {
 
 export const EXCLUDED_DIRECTORIES = new Set([
   'node_modules', '.git', 'dist', 'build', '.cache', '__pycache__', '.venv',
-  '.mypy_cache', '.pytest_cache', '.ruff_cache', '.gradle', 'target', 'cmakefiles'
+  '.mypy_cache', '.pytest_cache', '.ruff_cache', '.gradle', 'target', 'cmakefiles',
+  'venv', 'env', '.env', '.idea', '.vscode', '.next', '.nuxt', '.turbo',
+  'coverage', '.nyc_output', 'bin', 'obj'
 ]);
 
 const metadata = new Set([

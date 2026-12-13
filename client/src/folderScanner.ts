@@ -1,8 +1,14 @@
 import { EXCLUDED_DIRECTORIES, isAnalysisInput } from '../../core/src/sourceKinds.ts';
+import { exclusionReport, type AnalysisExclusion } from '../../core/src/exclusions.ts';
 
 export interface ScannedFile {
   relativePath: string;
   file: File;
+}
+
+export interface ScannedFolder {
+  files: ScannedFile[];
+  exclusions: AnalysisExclusion[];
 }
 
 export interface FolderHandle {
@@ -11,41 +17,45 @@ export interface FolderHandle {
   values(): AsyncIterable<FolderHandle | { kind: 'file'; name: string; getFile(): Promise<File> }>;
 }
 
-export async function walkDirectoryHandle(
-  dirHandle: FolderHandle,
-  currentPath = ''
-): Promise<ScannedFile[]> {
+export async function walkDirectoryHandle(dirHandle: FolderHandle): Promise<ScannedFolder> {
   const files: ScannedFile[] = [];
+  const exclusions = exclusionReport();
 
-  for await (const entry of dirHandle.values()) {
-    if (entry.kind === 'directory') {
-      // CMake normally writes the compilation database under build/. Read only that metadata there.
-      if (entry.name.toLowerCase() === 'build') {
-        for await (const artifact of entry.values()) {
-          if (artifact.kind === 'file' && artifact.name === 'compile_commands.json') {
-            const relativePath = [currentPath, entry.name, artifact.name].filter(Boolean).join('/');
-            files.push({ relativePath, file: await artifact.getFile() });
-          }
-        }
-      } else if (!EXCLUDED_DIRECTORIES.has(entry.name.toLowerCase())) {
-        const nextPath = currentPath ? `${currentPath}/${entry.name}` : entry.name;
-        const subFiles = await walkDirectoryHandle(entry, nextPath);
-        files.push(...subFiles);
-      }
-    } else if (entry.kind === 'file') {
-      if (isAnalysisInput(entry.name)) {
-        const file = await entry.getFile();
-        const relPath = currentPath ? `${currentPath}/${entry.name}` : entry.name;
-        files.push({ relativePath: relPath, file });
-      }
+  async function readBuildMetadata(directory: FolderHandle, prefix: string): Promise<boolean> {
+    let skipped = false;
+    for await (const entry of directory.values()) {
+      const relativePath = prefix + entry.name;
+      if (entry.kind === 'file' && entry.name === 'compile_commands.json') {
+        files.push({ relativePath, file: await entry.getFile() });
+      } else if (entry.kind === 'directory' && (!EXCLUDED_DIRECTORIES.has(entry.name.toLowerCase()) || entry.name.toLowerCase() === 'build')) {
+        if (await readBuildMetadata(entry, relativePath + '/')) skipped = true;
+      } else skipped = true;
     }
+    return skipped;
   }
 
-  return files;
+  async function walk(directory: FolderHandle, prefix: string) {
+    for await (const entry of directory.values()) {
+      const relativePath = prefix + entry.name;
+      if (entry.kind === 'directory') {
+        const name = entry.name.toLowerCase();
+        // CMake normally writes the compilation database under build/. Read only that metadata there.
+        if (name === 'build') {
+          if (await readBuildMetadata(entry, relativePath + '/')) exclusions.add('directory', relativePath);
+        } else if (EXCLUDED_DIRECTORIES.has(name)) exclusions.add('directory', relativePath);
+        else await walk(entry, relativePath + '/');
+      } else if (isAnalysisInput(entry.name)) files.push({ relativePath, file: await entry.getFile() });
+      else exclusions.add('unsupported', relativePath);
+    }
+  }
+  await walk(dirHandle, '');
+  return { files, exclusions: exclusions.groups() };
 }
 
-export function filterFileList(fileList: FileList): ScannedFile[] {
+export function filterFileList(fileList: FileList): ScannedFolder {
   const files: ScannedFile[] = [];
+  const exclusions = exclusionReport();
+  const skippedDirectories = new Set<string>();
 
   for (let i = 0; i < fileList.length; i++) {
     const file = fileList[i];
@@ -55,11 +65,14 @@ export function filterFileList(fileList: FileList): ScannedFile[] {
     // Strip top-level selected folder name if present in webkitRelativePath
     const pathParts = parts.length > 1 ? parts.slice(1) : parts;
 
-    const isExcluded = pathParts.slice(0, -1).some(dir => EXCLUDED_DIRECTORIES.has(dir.toLowerCase()));
+    const directories = pathParts.slice(0, -1).map(dir => dir.toLowerCase());
+    const excluded = directories.findIndex(dir => EXCLUDED_DIRECTORIES.has(dir));
     const compilationDatabase = pathParts.at(-1) === 'compile_commands.json'
-      && pathParts.at(-2)?.toLowerCase() === 'build'
-      && !pathParts.slice(0, -2).some(dir => EXCLUDED_DIRECTORIES.has(dir.toLowerCase()));
-    if (isExcluded && !compilationDatabase) continue;
+      && !directories.some(dir => dir !== 'build' && EXCLUDED_DIRECTORIES.has(dir));
+    if (excluded !== -1 && !compilationDatabase) {
+      skippedDirectories.add(pathParts.slice(0, excluded + 1).join('/'));
+      continue;
+    }
 
     const fileName = pathParts[pathParts.length - 1];
     if (isAnalysisInput(fileName)) {
@@ -67,8 +80,9 @@ export function filterFileList(fileList: FileList): ScannedFile[] {
         relativePath: pathParts.join('/'),
         file
       });
-    }
+    } else exclusions.add('unsupported', pathParts.join('/'));
   }
 
-  return files;
+  for (const directory of skippedDirectories) exclusions.add('directory', directory);
+  return { files, exclusions: exclusions.groups() };
 }

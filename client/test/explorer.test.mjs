@@ -4,6 +4,9 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const require = createRequire(import.meta.url);
 const app = require('../../server/src');
@@ -13,6 +16,7 @@ const cycles = fileURLToPath(new URL('../../core/test/fixtures/analysis-project/
 const mixed = fileURLToPath(new URL('../../core/test/fixtures/multilang/', import.meta.url));
 const medium = JSON.parse(readFileSync(new URL('./large-graph.json', import.meta.url), 'utf8'));
 const defaultRepo = 'https://github.com/jonschlinkert/is-number';
+const analysisResponseTimeout = 30_000;
 let server, browser, url;
 
 before(async () => {
@@ -21,6 +25,10 @@ before(async () => {
     const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
   });
   url = 'http://127.0.0.1:' + server.address().port;
+  if (process.env.COCKPIT_ANALYZER_IMAGE) {
+    const ready = await fetch(`${url}/api/health/native`);
+    assert.equal(ready.status, 200, await ready.clone().text());
+  }
   browser = await chromium.launch(process.env.COCKPIT_BROWSER_CHANNEL
     ? { channel: process.env.COCKPIT_BROWSER_CHANNEL } : {});
 });
@@ -30,8 +38,8 @@ after(async () => {
   if (server) await new Promise(resolve => server.close(resolve));
 });
 
-async function open(t, { viewport = { width: 1450, height: 940 }, workerFailure = false } = {}) {
-  const page = await browser.newPage({ viewport });
+async function open(t, { viewport = { width: 1450, height: 940 }, workerFailure = false, colorScheme = 'dark', deviceScaleFactor = 1 } = {}) {
+  const page = await browser.newPage({ viewport, colorScheme, deviceScaleFactor });
   t.after(() => page.close());
   page.setDefaultTimeout(8000);
   const errors = [];
@@ -96,7 +104,7 @@ async function chooseFolder(page, folder) {
   await page.getByRole('button', { name: 'Local folder' }).click();
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Select folder', exact: true }).click();
-  const response = page.waitForResponse(res => new URL(res.url()).pathname === '/api/analyze-upload');
+  const response = page.waitForResponse(res => new URL(res.url()).pathname === '/api/analyze-upload', { timeout: analysisResponseTimeout });
   await (await chooser).setFiles(folder);
   const result = await response;
   assert.equal(result.status(), 200, await result.text());
@@ -111,7 +119,7 @@ async function search(page, query, name) {
 
 async function analyze(page, repo = defaultRepo) {
   if (!await page.getByLabel('Repository URL').isVisible()) await page.getByRole('button', { name: 'GitHub', exact: true }).click();
-  const response = page.waitForResponse(res => new URL(res.url()).pathname === '/api/analyze');
+  const response = page.waitForResponse(res => new URL(res.url()).pathname === '/api/analyze', { timeout: analysisResponseTimeout });
   await page.getByLabel('Repository URL').fill(repo);
   await page.getByRole('button', { name: 'Analyze repository' }).click();
   return response;
@@ -249,9 +257,17 @@ test('compiler-backed upload, call evidence, focus, expansion and file navigatio
   await search(page, 'app/consumer.ts');
   const file = page.getByRole('complementary', { name: 'File inspector' });
   await file.getByText('Direct dependencies', { exact: true }).waitFor();
+  await file.getByText(/Unresolved dependencies/).click();
+  await file.getByText('./missing', { exact: true }).waitFor();
+  assert.match(await file.locator('.source-excerpt').first().textContent(), /from '\.\/missing'/);
   await file.getByRole('button', { name: 'Inspect dependency to lib/index.ts' }).click();
   const dependency = page.getByRole('complementary', { name: 'Dependency inspector' });
   await dependency.getByText('forwarded', { exact: false }).first().waitFor();
+  await dependency.getByText('app/tsconfig.json', { exact: true }).waitFor();
+  assert.match(await dependency.locator('.source-excerpt').first().textContent(), /^import /);
+  const references = dependency.locator('.inspector-section').filter({ has: page.getByRole('heading', { name: 'Symbol references' }) });
+  await references.getByText('Referenced declaration', { exact: true }).first().waitFor();
+  assert.ok((await references.locator('.source-location').allTextContents()).some(text => text.startsWith('lib/service.ts:')));
   await dependency.getByRole('button', { name: /consumer\.ts/ }).click();
   await file.getByRole('button', { name: 'Inspect dependency to lib/service.ts' }).click();
   await dependency.getByRole('button', { name: /entry.*overloaded/ }).click();
@@ -261,9 +277,10 @@ test('compiler-backed upload, call evidence, focus, expansion and file navigatio
   assert.equal(await call.getByText('Target declaration', { exact: true }).count(), 2);
   assert.equal(await call.getByText('Selected overload', { exact: true }).count(), 2);
   assert.equal(await call.locator('.evidence-list li').count(), 2);
-  const sites = await call.locator('.evidence-list li code:first-of-type').allTextContents();
+  const sites = await call.locator('.evidence-list li .source-location:first-of-type').allTextContents();
   assert.ok(sites.every(site => site.startsWith('app/consumer.ts:')));
   assert.notEqual(sites[0], sites[1]);
+  assert.ok((await call.locator('.source-excerpt').allTextContents()).some(text => text.includes('overloaded(')));
   await call.getByRole('button', { name: /overloaded.*lib\/service/ }).click();
   await fn.getByText('Direct callers', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Back to files' }).click();
@@ -300,6 +317,131 @@ test('compiler-backed upload, call evidence, focus, expansion and file navigatio
   await file.getByRole('button', { name: 'Close inspector' }).click();
   assert.equal(await file.count(), 0);
   await arranged(page);
+  assert.deepEqual(errors, []);
+});
+
+test('file inspector names third-party packages alongside their import sites', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'cockpit-third-party-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, 'package.json'), JSON.stringify({ dependencies: {
+    '@vendor/kit': '^1.0.0', 'local-link': 'file:./local', alias: 'npm:real-package@^1.0.0',
+  } }));
+  await writeFile(join(root, 'index.ts'), "import '@vendor/kit/http';\nimport 'alias';\nimport 'node:fs';\nimport './local';\nimport 'mystery';\nimport 'local-link';\n");
+  await writeFile(join(root, 'local.ts'), 'export const local = true;');
+  const { page, errors } = await open(t);
+  const graph = await chooseFolder(page, root);
+  assert.deepEqual(graph.nodes.map(node => node.id), ['index.ts', 'local.ts']);
+  assert.deepEqual(graph.externalImports.map(imported => [imported.packageName, imported.specifier]), [
+    ['@vendor/kit', '@vendor/kit/http'], ['real-package', 'alias'],
+  ]);
+  await arranged(page);
+  await search(page, 'index.ts');
+  const inspector = page.getByRole('complementary', { name: 'File inspector' });
+  await inspector.getByText('Third-party imports (2)', { exact: true }).click();
+  const imports = inspector.locator('details').filter({ has: page.getByText('Third-party imports (2)', { exact: true }) });
+  await imports.getByText('@vendor/kit', { exact: true }).waitFor();
+  await imports.getByText('@vendor/kit/http', { exact: true }).waitFor();
+  await imports.getByText('real-package', { exact: true }).waitFor();
+  const excerpt = imports.locator('.source-excerpt[data-highlighted="true"]').first();
+  assert.equal(await excerpt.textContent(), "import '@vendor/kit/http';");
+  const color = await excerpt.locator('span').filter({ hasText: /^import$/ }).evaluate(span => getComputedStyle(span).color);
+  const stringColor = await excerpt.locator('span').filter({ hasText: /@vendor\/kit\/http/ }).evaluate(span => getComputedStyle(span).color);
+  assert.notEqual(color, stringColor);
+  const light = page.getByRole('button', { name: /Switch to light theme/ });
+  await light.click();
+  await page.waitForFunction(original => Array.from(document.querySelectorAll('.source-excerpt[data-highlighted="true"] span'))
+    .some(span => span.textContent === 'import' && getComputedStyle(span).color !== original), color);
+  assert.equal(await excerpt.textContent(), "import '@vendor/kit/http';");
+  assert.deepEqual(errors, []);
+});
+
+test('source excerpts remain readable if highlighting cannot load', async t => {
+  const { page, errors } = await open(t);
+  await page.route('**/assets/sourceHighlighting-*.js', route => route.fulfill({ status: 503 }));
+  await chooseFolder(page, fixture);
+  await arranged(page);
+  await search(page, 'app/consumer.ts');
+  const file = page.getByRole('complementary', { name: 'File inspector' });
+  const failedHighlight = page.waitForResponse(response => response.url().includes('/sourceHighlighting-') && response.status() === 503);
+  await file.getByRole('button', { name: 'Inspect dependency to lib/index.ts' }).click();
+  await failedHighlight;
+  const dependency = page.getByRole('complementary', { name: 'Dependency inspector' });
+  const excerpt = dependency.locator('.source-excerpt').first();
+  assert.match(await excerpt.textContent(), /^import /);
+  assert.equal(await excerpt.getAttribute('data-highlighted'), null);
+  assert.deepEqual(errors, []);
+});
+
+test('folder upload reports skipped directories and unsupported files', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'cockpit-exclusions-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'dist'));
+  await writeFile(join(root, 'dist', 'generated.ts'), 'export const generated = true;');
+  await writeFile(join(root, 'dist', 'bundle.js'), 'exports.generated = true;');
+  await writeFile(join(root, 'diagram.html'), '<p>Source diagram</p>');
+  await writeFile(join(root, 'index.ts'), 'export const retained = true;');
+  const { page, errors } = await open(t);
+  const graph = await chooseFolder(page, root);
+  assert.deepEqual(graph.nodes.map(node => node.id), ['index.ts']);
+  await page.getByText('Excluded from analysis', { exact: true }).click();
+  await page.getByText('Filtered directories (1)', { exact: true }).waitFor();
+  await page.getByText('dist', { exact: true }).waitFor();
+  await page.getByText('Unsupported files (1)', { exact: true }).waitFor();
+  await page.getByText('diagram.html', { exact: true }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('folder upload uses a nested compile database and shows its context', { skip: !process.env.COCKPIT_ANALYZER_IMAGE }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'cockpit-compile-context-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'build', 'debug'), { recursive: true });
+  await mkdir(join(root, 'include'));
+  await writeFile(join(root, 'main.c'), '#include <api.h>\nint main(void) { return leaf(); }\n');
+  await writeFile(join(root, 'include', 'api.h'), 'static int leaf(void) { return 1; }\n');
+  await writeFile(join(root, 'build', 'debug', 'ignored.c'), 'int ignored(void) { return 0; }\n');
+  await writeFile(join(root, 'build', 'debug', 'compile_commands.json'), JSON.stringify([{
+    directory: '/workspace/build/debug', file: '/workspace/main.c',
+    arguments: ['clang', '-I/workspace/include', '-c', '/workspace/main.c'],
+  }]));
+  const { page, errors } = await open(t);
+  const graph = await chooseFolder(page, root);
+  assert.deepEqual(graph.nodes.map(node => node.id), ['include/api.h', 'main.c']);
+  assert.ok(graph.edges.some(edge => edge.from === 'main.c' && edge.to === 'include/api.h'));
+  await arranged(page);
+  await search(page, 'main.c');
+  await page.getByRole('button', { name: 'Inspect dependency to include/api.h' }).click();
+  const inspector = page.getByRole('complementary', { name: 'Dependency inspector' });
+  await inspector.getByText('build/debug/compile_commands.json', { exact: true }).waitFor();
+  assert.equal(await inspector.locator('.source-excerpt[data-highlighted="true"]').first().textContent(), '#include <api.h>');
+  assert.deepEqual(errors, []);
+});
+
+test('production C++ highlighting loads the compressed grammar on demand', { skip: !process.env.COCKPIT_ANALYZER_IMAGE }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'cockpit-cpp-highlighting-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, 'main.cpp'), '#include "metrics.hpp"\nint main() { return readValue(); }\n');
+  await writeFile(join(root, 'metrics.hpp'), 'inline int readValue() noexcept { return 42; }\n');
+  const { page, errors } = await open(t);
+  const graph = await chooseFolder(page, root);
+  assert.ok(graph.edges.some(edge => edge.from === 'main.cpp' && edge.to === 'metrics.hpp'));
+  await arranged(page);
+  const grammarLoaded = await page.evaluate(() => performance.getEntriesByType('resource')
+    .some(entry => entry.name.includes('cockpit-cpp-grammar-')));
+  assert.equal(grammarLoaded, false);
+
+  await search(page, 'main.cpp');
+  const grammarResponse = page.waitForResponse(response => response.url().includes('cockpit-cpp-grammar-'));
+  await page.getByRole('button', { name: 'Inspect dependency to metrics.hpp' }).click();
+  const grammar = await grammarResponse;
+  assert.ok(grammar.ok());
+  assert.ok((await grammar.body()).byteLength < 500_000);
+  await page.getByRole('button', { name: /main.*readValue/ }).click();
+  const call = page.getByRole('complementary', { name: 'Call inspector' });
+  const declaration = call.locator('.source-excerpt[data-highlighted="true"]').filter({ hasText: 'noexcept' });
+  assert.equal(await declaration.textContent(), 'inline int readValue() noexcept { return 42; }');
+  const keyword = await declaration.locator('span').filter({ hasText: /\bnoexcept\b/ }).evaluate(span => getComputedStyle(span).color);
+  const literal = await declaration.locator('span').filter({ hasText: '42' }).evaluate(span => getComputedStyle(span).color);
+  assert.notEqual(keyword, literal);
   assert.deepEqual(errors, []);
 });
 
@@ -348,6 +490,9 @@ test('mixed-language local upload reports missing analyzer or shows native depen
   if (process.env.COCKPIT_ANALYZER_IMAGE) {
     assert.ok(data.edges.some(edge => edge.from === 'go/main.go' && edge.kind === 'import'));
     assert.ok(data.edges.some(edge => edge.from === 'java/src/app/Runner.java' && edge.kind === 'import'));
+    const { edges } = await canvasState(page);
+    assert.ok(edges.some(edge => edge.source === 'go/main.go' && edge.target.startsWith('package:go:') && edge.drawable));
+    assert.ok(edges.some(edge => edge.source === 'java/src/app/Runner.java' && edge.target === 'java/src/other/Base.java' && edge.drawable));
     await search(page, 'java/src/app/Runner.java');
     await page.getByRole('button', { name: 'Inspect dependency to java/src/other/Base.java' }).click();
     const inspector = page.getByRole('complementary', { name: 'Dependency inspector' });
@@ -461,9 +606,363 @@ test('public GitHub ingestion returns both graphs', { skip: !process.env.COCKPIT
   assert.equal(response.status(), 200, await response.text());
   const graph = await response.json();
   assert.ok(graph.nodes.length && graph.edges.length && graph.functionGraph.nodes.length);
+  assert.equal(graph.source.kind, 'github');
+  assert.match(graph.source.commit, /^[a-f0-9]{40}$/);
   await arranged(page);
   await search(page, 'index.js');
   await page.getByRole('complementary', { name: 'File inspector' }).waitFor();
+  const first = graph.edges[0];
+  await tapEdge(page, JSON.stringify([first.from, first.to]));
+  const inspector = page.getByRole('complementary', { name: 'Dependency inspector' });
+  const permalink = await inspector.getByRole('link', { name: 'Open on GitHub' }).first().getAttribute('href');
+  assert.ok(permalink.startsWith(`${defaultRepo}/blob/${graph.source.commit}/`));
+  assert.match(permalink, /#L\d+$/);
   assert.deepEqual(errors, []);
 });
 
+test('theme toggle, persistence and style application', async t => {
+  const { page, errors } = await open(t);
+  await chooseFolder(page, cycles);
+  await arranged(page);
+
+  // Default is dark
+  assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), 'dark');
+  const darkNodeBg = await page.evaluate(() => {
+    const cy = document.querySelector('.graph-surface')._cyreg.cy;
+    return cy.nodes()[0].pstyle('background-color').strValue;
+  });
+  assert.equal(darkNodeBg, 'rgb(22,22,22)');
+
+  // Segmented theme toggle is visible below export
+  const themeGroup = page.locator('.theme-toggle-segmented');
+  await themeGroup.waitFor();
+  const sunBtn = page.getByRole('button', { name: /Light mode/i });
+  const moonBtn = page.getByRole('button', { name: /Dark mode/i });
+
+  // Initially Dark mode is selected
+  assert.equal(await moonBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(await sunBtn.getAttribute('aria-pressed'), 'false');
+
+  // Toggle to light mode
+  await sunBtn.click();
+  assert.equal(await sunBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(await moonBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), 'light');
+  assert.equal(await page.evaluate(() => localStorage.getItem('cockpit-theme')), 'light');
+
+  const lightNodeBg = await page.evaluate(() => {
+    const cy = document.querySelector('.graph-surface')._cyreg.cy;
+    return cy.nodes()[0].pstyle('background-color').strValue;
+  });
+  assert.equal(lightNodeBg, 'rgb(255,255,255)');
+
+  // Toggle back to dark mode
+  await moonBtn.click();
+  assert.equal(await moonBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(await sunBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), 'dark');
+  assert.equal(await page.evaluate(() => localStorage.getItem('cockpit-theme')), 'dark');
+  assert.deepEqual(errors, []);
+});
+
+test('hide test files toggle filters test nodes and restores them', async t => {
+  const { page, errors } = await open(t);
+  await chooseFolder(page, fixture);
+  await arranged(page);
+
+  const initialNodes = (await canvasState(page)).nodes;
+  assert.ok(initialNodes.length > 0);
+
+  // Toggle hide tests
+  const toggleBtn = page.getByRole('button', { name: /Hide test files/i });
+  await toggleBtn.click();
+  await page.waitForFunction(() => {
+    const cy = document.querySelector('.graph-surface')?._cyreg?.cy;
+    return cy?.nodes().length > 0 && cy.nodes().every(node => !node.data('canonicalId').includes('test'));
+  });
+
+  const hiddenState = (await canvasState(page)).nodes;
+  assert.equal(hiddenState.filter(n => n.id.includes('test')).length, 0);
+
+  // Toggle back to show tests
+  await page.getByRole('button', { name: /Show test files/i }).click();
+  await page.waitForFunction(count => document.querySelector('.graph-surface')?._cyreg?.cy?.nodes().length === count,
+    initialNodes.length);
+  const restoredState = (await canvasState(page)).nodes;
+  assert.equal(restoredState.length, initialNodes.length);
+  assert.deepEqual(errors, []);
+});
+
+test('layout reset restores node positions after manual dragging', async t => {
+  const { page, errors } = await open(t);
+  await chooseFolder(page, cycles);
+  await arranged(page);
+
+  const initialPos = await page.evaluate(() => {
+    const cy = document.querySelector('.graph-surface')._cyreg.cy;
+    return cy.nodes()[0].position();
+  });
+
+  // Drag node manually
+  await page.evaluate(pos => {
+    const cy = document.querySelector('.graph-surface')._cyreg.cy;
+    cy.nodes()[0].position({ x: pos.x + 200, y: pos.y + 150 });
+  }, initialPos);
+
+  const draggedPos = await page.evaluate(() => {
+    const cy = document.querySelector('.graph-surface')._cyreg.cy;
+    return cy.nodes()[0].position();
+  });
+  assert.notEqual(draggedPos.x, initialPos.x);
+
+  // Click Reset layout
+  const started = await page.evaluate(() => window.explorerWorkers.started);
+  await page.getByRole('button', { name: 'Reset' }).click();
+  await page.waitForFunction(prev => window.explorerWorkers.started > prev && window.explorerWorkers.active === 0, started);
+  await arranged(page);
+
+  const resetPos = await page.evaluate(() => {
+    const cy = document.querySelector('.graph-surface')._cyreg.cy;
+    return cy.nodes()[0].position();
+  });
+  assert.equal(Math.round(resetPos.x), Math.round(initialPos.x));
+  assert.equal(Math.round(resetPos.y), Math.round(initialPos.y));
+  assert.deepEqual(errors, []);
+});
+
+test('keyboard shortcuts: / for search, Esc to clear selection, F to fit', async t => {
+  const { page, errors } = await open(t);
+  await chooseFolder(page, cycles);
+  await arranged(page);
+
+  // Press / to focus search
+  await page.keyboard.press('/');
+  assert.ok(await page.locator('#node-search-input').evaluate(el => document.activeElement === el));
+
+  // Type in search, select a node
+  await page.keyboard.type('node1');
+  await page.keyboard.press('Enter');
+  await page.getByRole('complementary', { name: 'File inspector' }).waitFor();
+  await page.locator('#node-search-input').evaluate(el => el.blur());
+
+  // Press Esc to clear selection
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('complementary', { name: 'File inspector' }).count(), 0);
+
+  // Press F to fit
+  const zoomBefore = await page.evaluate(() => document.querySelector('.graph-surface')._cyreg.cy.zoom());
+  await page.evaluate(() => document.querySelector('.graph-surface')._cyreg.cy.zoom(2.5));
+  await page.keyboard.press('f');
+  await page.waitForFunction(zoom => Math.abs(document.querySelector('.graph-surface')?._cyreg?.cy?.zoom() - zoom) < 0.1,
+    zoomBefore);
+  const zoomAfter = await page.evaluate(() => document.querySelector('.graph-surface')._cyreg.cy.zoom());
+  assert.ok(Math.abs(zoomAfter - zoomBefore) < 0.1);
+  assert.deepEqual(errors, []);
+});
+
+test('node hover details tooltip displays filename and path', async t => {
+  const { page, errors } = await open(t);
+  await chooseFolder(page, cycles);
+  await arranged(page);
+
+  // Hover over the first node
+  const nodeCenter = await page.evaluate(() => {
+    const cy = document.querySelector('.graph-surface')._cyreg.cy;
+    const bb = cy.nodes()[0].renderedBoundingBox();
+    const rect = document.querySelector('.graph-surface').getBoundingClientRect();
+    return { x: rect.left + bb.x1 + bb.w / 2, y: rect.top + bb.y1 + bb.h / 2 };
+  });
+
+  await page.mouse.move(nodeCenter.x, nodeCenter.y);
+  await page.locator('.node-hover-tooltip').waitFor();
+  const tooltipText = await page.locator('.node-hover-tooltip').textContent();
+  assert.ok(tooltipText.includes('.ts'));
+
+  // Move mouse away
+  await page.mouse.move(nodeCenter.x + 300, nodeCenter.y);
+  await page.locator('.node-hover-tooltip').waitFor({ state: 'detached' });
+  assert.equal(await page.locator('.node-hover-tooltip').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('graph export downloads real SVG and PNG with dialog options', async t => {
+  const { page, errors } = await open(t, { deviceScaleFactor: 2 });
+  await chooseFolder(page, cycles);
+  await arranged(page);
+
+  const popover = page.getByRole('dialog', { name: 'Export graph' });
+  const openExport = async (...labels) => {
+    await page.getByRole('button', { name: /Export…/ }).click();
+    await popover.waitFor();
+    for (const label of labels) await popover.getByRole('button', { name: label, exact: true }).click();
+  };
+  const download = async (format, ...labels) => {
+    await openExport(...labels);
+    const pending = page.waitForEvent('download');
+    await popover.getByRole('button', { name: 'Download ' + format }).click();
+    const result = await pending;
+    assert.ok(result.suggestedFilename().endsWith('.' + format.toLowerCase()));
+    const content = Buffer.concat(await (await result.createReadStream()).toArray());
+    await popover.waitFor({ state: 'hidden' });
+    return content;
+  };
+  const viewState = () => page.locator('.graph-surface').evaluate(element => {
+    const cy = element._cyreg.cy;
+    return { nodes: cy.nodes().map(n => [n.data('canonicalId'), n.position(), n.classes()]),
+      zoom: cy.zoom(), pan: cy.pan(), theme: document.documentElement.dataset.theme };
+  });
+  const dimensions = () => page.locator('.graph-surface').evaluate(element => {
+    const { w, h } = element._cyreg.cy.elements().boundingBox();
+    return [Math.ceil(w), Math.ceil(h)];
+  });
+  const decodePng = content => page.evaluate(async bytes => {
+    const picture = await createImageBitmap(new Blob([Uint8Array.from(bytes)], { type: 'image/png' }));
+    const canvas = document.createElement('canvas');
+    canvas.width = picture.width;
+    canvas.height = picture.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(picture, 0, 0);
+    const alpha = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let transparent = false, opaque = false;
+    for (let i = 3; i < alpha.length && !(transparent && opaque); i += 4) {
+      transparent ||= alpha[i] === 0;
+      opaque ||= alpha[i] === 255;
+    }
+    picture.close();
+    return { width: canvas.width, height: canvas.height, transparent, opaque };
+  }, [...content]);
+
+  const initial = await viewState();
+  const svg = (await download('SVG')).toString('utf8');
+  assert.ok(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"'));
+  assert.match(svg, /<rect[^>]+fill="#0a0a0b"/);
+  assert.match(svg, /<polygon points=/);
+  assert.match(svg, /node1\.ts/);
+  assert.doesNotMatch(svg, /<image\b/);
+  assert.ok(svg.endsWith('</svg>'));
+
+  const [width, height] = await dimensions();
+  for (const scale of [1, 2, 4]) {
+    const png = await download('PNG', 'PNG', String(scale) + '×');
+    assert.deepEqual([...png.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+    assert.ok(png.length > 1000);
+    assert.deepEqual(await decodePng(png), { width: width * scale, height: height * scale, transparent: false, opaque: true });
+  }
+  assert.deepEqual(await viewState(), initial);
+
+  await search(page, 'node1.ts');
+  await page.getByRole('complementary', { name: 'File inspector' }).waitFor();
+  const focused = await viewState();
+  const focusedSvg = (await download('SVG', 'Light', 'Transparent', 'Current focused')).toString('utf8');
+  assert.match(focusedSvg, /node1\.ts/);
+  assert.doesNotMatch(focusedSvg, /serviceA\.ts|<image\b/);
+  assert.match(focusedSvg, /fill="#1f2328"/);
+  const focusedPng = await decodePng(await download('PNG', 'PNG', 'Light', 'Transparent', 'Current focused', '2×'));
+  assert.ok(focusedPng.transparent && focusedPng.opaque);
+  assert.ok(focusedPng.width * focusedPng.height < width * height * 4);
+  assert.deepEqual(await viewState(), focused);
+
+  await page.locator('.graph-surface').evaluate(element => element._cyreg.cy.nodes().first().position({ x: 20000, y: 20000 }));
+  await openExport('PNG', '4×');
+  await popover.getByRole('button', { name: 'Download PNG' }).click();
+  await popover.getByRole('alert').filter({ hasText: /lower resolution or SVG/ }).waitFor();
+  await popover.getByRole('button', { name: 'Close export dialog' }).click();
+  assert.deepEqual(errors, []);
+});
+
+test('entire graph export includes nodes outside the canvas', async t => {
+  const { page, errors } = await open(t);
+  await page.route('**/api/analyze', route => route.fulfill({ json: medium }));
+  assert.equal((await analyze(page)).status(), 200);
+  await arranged(page);
+  assert.equal((await canvasState(page)).nodes.length, 90);
+
+  await page.getByRole('button', { name: /Export…/ }).click();
+  const pending = page.waitForEvent('download', { timeout: 20_000 });
+  await page.getByRole('button', { name: 'Download SVG' }).click();
+  const download = await pending;
+  const svg = Buffer.concat(await (await download.createReadStream()).toArray()).toString('utf8');
+  assert.equal((svg.match(/<text\b/g) ?? []).length, medium.nodes.length);
+  assert.equal((await canvasState(page)).nodes.length, 90);
+  assert.deepEqual(errors, []);
+});
+
+test('copy source locations to clipboard with feedback', async t => {
+  const { page, errors } = await open(t);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await chooseFolder(page, cycles);
+  await arranged(page);
+
+  await search(page, 'node1.ts');
+  const file = page.getByRole('complementary', { name: 'File inspector' });
+  await file.waitFor();
+
+  // Click Copy filename button
+  const copyBtn = file.getByRole('button', { name: /Copy filename/i });
+  await copyBtn.click();
+  await file.getByRole('button', { name: 'Copied to clipboard' }).waitFor();
+
+  const clipText = await page.evaluate(() => navigator.clipboard.readText());
+  assert.ok(clipText.includes('node1.ts'));
+  assert.deepEqual(errors, []);
+});
+
+test('language-aware dependency edge coloring, matching arrowheads, and hover/selection styling', async t => {
+  const { page, errors } = await open(t);
+  await chooseFolder(page, fixture);
+  await arranged(page);
+
+  // Inspect edge properties in Cytoscape
+  const edgeData = await page.evaluate(() => {
+    const cy = document.querySelector('.graph-surface')._cyreg.cy;
+    const jsEdge = cy.edges().filter(e => e.hasClass('lang-javascript')).first();
+    const tsEdge = cy.edges().filter(e => e.hasClass('lang-typescript')).first();
+
+    // Test hover state
+    jsEdge.addClass('hover');
+    const hoverOpacity = Number(jsEdge.style('opacity'));
+    jsEdge.removeClass('hover');
+
+    // Test active/selected state
+    jsEdge.addClass('active');
+    const activeOpacity = Number(jsEdge.style('opacity'));
+    const activeWidth = Number.parseFloat(jsEdge.style('width'));
+    jsEdge.removeClass('active');
+
+    return {
+      jsEdge: {
+        lineColor: jsEdge.style('line-color'),
+        arrowColor: jsEdge.style('target-arrow-color'),
+        opacity: Number(jsEdge.style('opacity')),
+        width: Number.parseFloat(jsEdge.style('width')),
+      },
+      tsEdge: {
+        lineColor: tsEdge.style('line-color'),
+        arrowColor: tsEdge.style('target-arrow-color'),
+        opacity: Number(tsEdge.style('opacity')),
+      },
+      hoverOpacity,
+      activeOpacity,
+      activeWidth,
+    };
+  });
+
+  // JavaScript edge has yellow color #F7DF1E (rgb(247, 223, 30)) for both line and arrow
+  assert.equal(edgeData.jsEdge.lineColor, 'rgb(247,223,30)');
+  assert.equal(edgeData.jsEdge.arrowColor, 'rgb(247,223,30)');
+
+  // TypeScript edge has blue color #3178C6 (rgb(49, 120, 198)) for both line and arrow
+  assert.equal(edgeData.tsEdge.lineColor, 'rgb(49,120,198)');
+  assert.equal(edgeData.tsEdge.arrowColor, 'rgb(49,120,198)');
+
+  // Normal opacity is ~55-65%
+  assert.ok(edgeData.jsEdge.opacity >= 0.55 && edgeData.jsEdge.opacity <= 0.65);
+  assert.ok(edgeData.tsEdge.opacity >= 0.55 && edgeData.tsEdge.opacity <= 0.65);
+
+  // Hover and active opacity are 100%
+  assert.equal(edgeData.hoverOpacity, 1);
+  assert.equal(edgeData.activeOpacity, 1);
+  assert.ok(edgeData.activeWidth > edgeData.jsEdge.width);
+
+  assert.deepEqual(errors, []);
+});

@@ -1,4 +1,5 @@
 import type { CallableNode, FunctionGraph, GraphData, Language, LanguageCoverage, PresentedFunctionGraph, SourceRange } from './types';
+import { exclusionKinds, type AnalysisExclusion } from '../../core/src/exclusions';
 
 function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -79,6 +80,7 @@ export function readGraph(value: unknown): GraphData {
       from: edge.from, to: edge.to,
       kind: edge.kind === 'include' || edge.kind === 'import' || edge.kind === 'reference' ? edge.kind : undefined,
       evidence: array(edge.evidence).filter(range),
+      configurations: array(edge.configurations).filter(string),
       additionalEvidence: object(edge.additionalEvidence) ? {
         import: array(edge.additionalEvidence.import).filter(range),
         include: array(edge.additionalEvidence.include).filter(range),
@@ -88,18 +90,40 @@ export function readGraph(value: unknown): GraphData {
   const cycles = array(object(value.analysis) ? value.analysis.cycles : undefined)
     .filter((cycle): cycle is string[] => Array.isArray(cycle) && cycle.length > 0
       && cycle.every(id => string(id) && nodes.has(id)));
+  const dependencyIssues = array(value.dependencyIssues).flatMap<NonNullable<GraphData['dependencyIssues']>[number]>(item =>
+    object(item) && range(item.at) && nodes.has(item.at.file) && string(item.reason) && (item.kind === 'import' || item.kind === 'include')
+      ? [{ at: item.at, reason: item.reason, kind: item.kind, specifier: string(item.specifier) ? item.specifier : undefined }] : []);
+  const externalImports = array(value.externalImports).flatMap<NonNullable<GraphData['externalImports']>[number]>(item =>
+    object(item) && range(item.at) && nodes.has(item.at.file) && string(item.specifier) && string(item.packageName)
+      ? [{ at: item.at, specifier: item.specifier, packageName: item.packageName }] : []);
   const symbolUsage = array(value.symbolUsage).flatMap(item => object(item) && string(item.fromFile) && string(item.usedInFile)
     && string(item.importedSymbol) && string(item.usedInScope) && number(item.line) && item.line > 0
     ? [{ fromFile: item.fromFile, usedInFile: item.usedInFile, importedSymbol: item.importedSymbol,
       usedInScope: item.usedInScope, line: item.line, typeOnly: item.typeOnly === true,
+      at: range(item.at) && item.at.file === item.usedInFile ? item.at : undefined,
+      declaration: range(item.declaration) && nodes.has(item.declaration.file) ? item.declaration : undefined,
       note: string(item.note) ? item.note : undefined }] : []);
   const languageCoverage = array(value.languageCoverage).flatMap<LanguageCoverage>(item => object(item)
     && isLanguage(item.language) && string(item.root) && string(item.analyzer)
     && (item.status === 'complete' || item.status === 'partial' || item.status === 'unavailable')
     ? [{ language: item.language, root: item.root, analyzer: item.analyzer, status: item.status,
       diagnostics: array(item.diagnostics).filter(string) }] : []);
-  return { nodes: [...nodes.values()], edges, analysis: { cycles }, symbolUsage,
-    functionGraph: readFunctionGraph(value.functionGraph), languageCoverage };
+  const rawSource = value.source;
+  const source: GraphData['source'] = object(rawSource) && rawSource.kind === 'github'
+    && typeof rawSource.url === 'string' && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(rawSource.url)
+    && typeof rawSource.commit === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(rawSource.commit)
+    ? { kind: 'github', url: rawSource.url, commit: rawSource.commit }
+    : object(rawSource) && rawSource.kind === 'upload' ? { kind: 'upload' } : undefined;
+  const sourceExcerpts = object(value.sourceExcerpts)
+    ? Object.fromEntries(Object.entries(value.sourceExcerpts).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+    : undefined;
+  const exclusions = array(value.exclusions).flatMap<AnalysisExclusion>(item => {
+    if (!object(item) || !number(item.count) || !item.count) return [];
+    const kind = exclusionKinds.find(kind => kind === item.kind);
+    return kind ? [{ kind, count: item.count, examples: array(item.examples).filter(string).slice(0, 5) }] : [];
+  });
+  return { nodes: [...nodes.values()], edges, analysis: { cycles }, symbolUsage, dependencyIssues, externalImports,
+    functionGraph: readFunctionGraph(value.functionGraph), languageCoverage, source, sourceExcerpts, exclusions };
 }
 
 export async function analyze(response: Promise<Response>): Promise<GraphData> {

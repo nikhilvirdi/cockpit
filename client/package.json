@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "test": "node test/graphView.test.ts",
+    "test": "tsx --test test/graphView.test.ts test/graphExport.test.ts test/languageColors.test.ts test/testFiles.test.ts test/themeIcons.test.ts test/sourceHighlighting.test.ts",
     "test:browser": "node --test test/explorer.test.mjs",
     "preview": "vite preview"
   },
@@ -15,8 +15,10 @@
     "cytoscape": "^3.34.3",
     "elkjs": "^0.12.1",
     "jszip": "^3.10.2",
+    "motion": "^14.14.0",
     "react": "^19.2.8",
-    "react-dom": "^19.2.8"
+    "react-dom": "^19.2.8",
+    "shiki": "^4.6.1"
   },
   "devDependencies": {
     "@types/cytoscape": "^3.21.9",
@@ -26,6 +28,7 @@
     "@vitejs/plugin-react": "^6.1.1",
     "oxlint": "^1.81.0",
     "playwright": "^1.64.0",
+    "tsx": "^4.19.3",
     "typescript": "~6.0.2",
     "vite": "^8.3.0"
   }

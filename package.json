@@ -8,10 +8,12 @@
     "client"
   ],
   "scripts": {
-    "build": "npm --workspace=core run build",
-    "test": "npm --workspace=core run test",
+    "build": "npm --workspace=core run build && npm --workspace=client run build",
+    "test": "npm --workspace=core run build && npm --workspace=core run test && npm --workspace=server run test && npm --workspace=client run test",
     "test:core": "npm --workspace=core run test",
-    "start:server": "npm --workspace=server start",
+    "test:browser": "npm --workspace=core run build && npm --workspace=client run test:browser",
+    "start:server": "npm --workspace=server run dev",
+    "start:server:production": "npm --workspace=server start",
     "dev:client": "npm --workspace=client run dev"
   }
 }

@@ -66,7 +66,7 @@ The core takes in a validated workspace and analysis options, and returns a dete
 
 #### Server Boundary
 
-The server acquires a workspace, calls the core analysis pipeline, and returns its result. A deployment can enable a trusted, isolated native analyzer image. The server owns temporary workspace cleanup, request cancellation, and limits for the analyzer subprocess.
+The server acquires a workspace, calls the core analysis pipeline, and returns its result. Backend startup requires a trusted, isolated native analyzer image. The server owns temporary workspace cleanup, request cancellation, and limits for the analyzer subprocess.
 
 #### Client Boundary
 
@@ -76,7 +76,7 @@ The client receives the completed graph and evidence. It derives visible subgrap
 
 #### Public GitHub Repository
 
-GitHub input only accepts a validated public repository URL of the intended GitHub-hosted form. `simple-git` handles a shallow, bounded clone into a unique temporary workspace. Arbitrary Git URLs, local paths, command options, redirects to unsupported hosts, and credentials embedded in the URL all get rejected. Submodules and Git LFS content aren't fetched automatically; missing content shows up in the coverage diagnostics instead.
+GitHub input accepts validated public HTTPS repository URLs. The server launches Git with argument arrays and an isolated configuration. It monitors shallow-clone pack size and checks the tree's file count and expanded size before checkout. A deadline or client disconnect terminates the Git process tree before workspace cleanup. Redirects, credential prompts, submodule fetching, and Git LFS filters are disabled during acquisition. Symlink entries are omitted from analysis.
 
 The analysis result records the repository URL and the resolved commit SHA, so source locations link to the exact revision that got analyzed, not a branch that keeps moving. Repository contents are treated as untrusted data. Cloning a repo is not permission to run its scripts.
 
@@ -86,11 +86,11 @@ The browser can use a directory picker or directory-upload capability to enumera
 
 Relative paths get preserved, irrelevant generated or dependency directories get excluded, and secrets that don't need to be there don't get uploaded. The client has to report any exclusion that materially changes the analysis. A local-folder upload is a snapshot, not a live filesystem mount or a continuous watcher.
 
-In-memory, whole-archive extraction using **`adm-zip`** is being replaced with bounded, streaming extraction using **`yauzl`**, or something equivalent that allows iterating entries explicitly. A compressed-upload size limit alone isn't enough: expanded byte total, entry count, per-file size, depth, illegal paths, unexpected symlinks, and decompression behavior all get validated. Anything that escapes the workspace after path normalization gets rejected.
+The server uses **`yauzl`** to stream ZIP entries into a temporary workspace. It enforces compressed and expanded byte limits, an entry-count limit, and a path-depth limit. It validates paths, entry types, decompressed sizes and checksums before passing the workspace to analysis.
 
 #### Workspace Lifetime
 
-Every analysis gets its own isolated temporary workspace. Source copies, native analyzer output, and parser artifacts are all scoped to that one analysis and get removed on completion, cancellation, timeout, or failure. The client still needs source inspection after cleanup, so the result has to retain bounded excerpts and line locations as evidence on its own. It can't depend on temporary files sticking around.
+Every analysis gets its own isolated temporary workspace. Source copies, native analyzer output, and parser artifacts are all scoped to that one analysis and get removed on completion, cancellation, timeout, or failure. The response retains deduplicated source excerpts of up to 480 characters plus a truncation marker, within a 512 KiB budget. Exact source locations remain available when the excerpt budget is reached.
 
 ### Source Discovery and Configuration
 
@@ -104,11 +104,11 @@ A file belongs to the graph by its normalized repository-relative path. Absolute
 
 #### Direct Analysis and Result Protocol
 
-JavaScript and TypeScript use the existing `ts-morph` and TypeScript compiler path. Python uses `ast` for source syntax and Jedi for project-aware resolution. Go uses `go/packages`, `go/parser`, `go/ast`, and `go/types`. Java uses JavaParser and JavaSymbolSolver with source roots, JDK types and optional trusted classpath JARs. C and C++ use Clang LibTooling with preprocessor callbacks and semantic AST visitors.
+JavaScript and TypeScript use the existing `ts-morph` and TypeScript compiler path. Python uses `ast` for source syntax and Jedi for project-aware resolution. Go uses `go/packages`, `go/parser`, `go/ast`, and `go/types`. Java uses JavaParser and JavaSymbolSolver with an index of parsed package-qualified declarations, JDK types and optional trusted classpath JARs. C and C++ use Clang LibTooling with preprocessor callbacks and semantic AST visitors.
 
 The native tools return one bounded JSON object on stdout. Protocol version 1 names the pinned tool and provides tables for parsed files, package identities, callable declarations, dependency sites, call sites, and diagnostics. Locations identify repository-relative files with zero-based lines and exclusive ends. Java uses UTF-16 columns. The other tools return Unicode code-point columns. Core validates paths, file content hashes, source ranges, declaration identities, output size and row counts, then converts ranges to UTF-16 and aggregates evidence into the existing graph.
 
-Go uses compiler-loaded package identity for imports and file locations for calls. Python and Java use resolved project declarations. Clang uses compiler declaration identities to link definitions across translation units, and compiler language mode to classify headers. Dynamic or virtual dispatch stays unresolved when the analyzer cannot establish the executed target.
+Go uses compiler-loaded package identity for imports and file locations for calls. Python and Java use resolved project declarations. Clang uses compiler declaration identities to link definitions across translation units, and compiler language mode to classify headers. Conflicting compiler targets for a call site are reported as ambiguous. Dynamic or virtual dispatch stays unresolved when the analyzer cannot establish the executed target.
 
 ### The Normalized Model
 
@@ -232,7 +232,7 @@ Different language adapters give different precision: a direct Go function call,
 
 #### Circular Dependencies
 
-Tarjan's strongly connected components algorithm runs over the directed, resolved file-level graph. Components with more than one vertex, plus self-dependency edges, mean a cycle. The participating nodes and edges get highlighted in the file view. Enumerating every elementary cycle with Johnson's algorithm isn't worth it for what this product needs to do; it's not worth the combinatorial cost.
+Tarjan's algorithm groups strongly connected components in the directed file/module graph. Components with more than one member, and single members with self-dependency edges, are returned in `analysis.cycles`. The file view highlights each component's members and all its internal edges.
 
 Where package nodes are involved, cycles get labeled at the right abstraction level. A package-level cycle never turns into a claim about specific source files without evidence for it.
 
@@ -242,12 +242,17 @@ Where package nodes are involved, cycles get labeled at the right abstraction le
 
 Node.js and Express stay as a thin orchestration server. The native provider uses **`child_process.spawn`** with argument arrays and `shell: false` to run an operator-configured local Docker image pinned by digest or ID. It bounds stdout, stderr, runtime, and concurrent containers and removes the container when analysis is canceled. Native source parsing runs in the container, and core normalizes the response.
 
+`npm run start:server` builds or reuses a local development image based on a fingerprint of the trusted analyzer context and the core protocol and tool versions. It passes the resolved image ID to the backend. `npm run start:server:production` requires the operator to provision and pin a trusted local image. Production startup verifies the image and fails before listening if the runtime is unavailable or incompatible.
+
+The native readiness probe checks the Linux Docker engine and executes a bounded smoke test with read-only built-in fixtures and offline container settings. Core validates the smoke results with the same protocol reader used for project analysis. Readiness requests share a cached result for 60 seconds on success and five seconds on failure. Repository analysis runs independently of the readiness cache and reports failures per language.
+
 #### API Shape
 
 The existing ingestion entry points stay, with their execution semantics made consistent:
 
 - `POST /api/analyze` takes a GitHub repository URL.
 - `POST /api/analyze-upload` takes the user-selected project ZIP.
+- `GET /api/health` reports HTTP liveness. `GET /api/health/native` reports native runtime readiness and returns `503` with a diagnostic code when unavailable.
 - Each route returns the graph in its original HTTP response, with optional `languageCoverage` entries containing a language, repository-relative root, analyzer, status, and diagnostics.
 - File edges can include a dependency kind and source ranges. Go package nodes carry a stable ID, package path, and language. The function graph retains its existing nodes, grouped call sites, unresolved calls, and coverage fields.
 
@@ -318,7 +323,7 @@ The reason behind every unresolved relationship or partial analysis needs to be 
 #### Keeping
 
 - **TypeScript**, **Node.js**, **npm workspaces** for the current monorepo and shared graph contracts.
-- **Express** and **simple-git** for the existing HTTP and GitHub ingestion flow.
+- **Express** and the **Git CLI** for the existing HTTP and GitHub ingestion flow.
 - **React 19**, **Vite**, **Cytoscape.js**, and **JSZip** for the existing web experience.
 - **`ts-morph`** and the TypeScript compiler for the current JS/TS analysis path.
 - **Multer**, with bounded disk-backed uploads instead of unbounded in-memory archive buffering.
@@ -326,7 +331,6 @@ The reason behind every unresolved relationship or partial analysis needs to be 
 
 #### Adding Where It's Actually Needed
 
-- **`tree-sitter`** and the Python, Go, Java, C, and C++ grammars for syntax/call-site extraction.
 - **`elkjs`** for dependency-oriented graph layout.
 - **`yauzl`** for bounded ZIP extraction.
 - **`zod`** for runtime input/contract validation.
@@ -335,7 +339,6 @@ The reason behind every unresolved relationship or partial analysis needs to be 
 
 #### Removing or Avoiding
 
-- **`adm-zip`**, once streaming-safe extraction replaces it.
 - Environment-variable tracing, orphan/entry-point heuristics, architectural metrics panels, and exhaustive elementary-cycle enumeration.
 - Databases, graph databases, Redis, queues, microservices, LLM services, telemetry platforms, and framework-specific plugins, unless something in the locked product contract actually demands one.
 

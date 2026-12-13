@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { nativeProvider } = require('../src/native-runner');
+const { nativeProvider, runAnalyzerContainer } = require('../src/native-runner');
 
 test('isolated provider is opt-in and reports invalid configuration, missing Docker and cancellation', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-native-test-'));
@@ -36,23 +36,21 @@ test('analyzer failures, cancellations and timeouts terminate their container', 
   skip: !process.env.COCKPIT_TEST_TIMEOUT_IMAGE
 }, async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-runner-test-'));
-  const output = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-runner-output-'));
-  const previous = process.env.COCKPIT_ANALYZER_IMAGE;
+  const mode = path.join(root, 'mode');
+  const mount = `type=bind,src=${root},dst=/workspace,readonly`;
+  // The test image reads a control file that production snapshots intentionally exclude.
+  const run = options => runAnalyzerContainer(process.env.COCKPIT_TEST_TIMEOUT_IMAGE, ['go', '/workspace'], { mount, ...options });
   try {
-    process.env.COCKPIT_ANALYZER_IMAGE = process.env.COCKPIT_TEST_TIMEOUT_IMAGE;
-    const run = nativeProvider(output);
-    await fs.writeFile(path.join(root, 'mode'), 'failure');
-    await assert.rejects(run(root, 'go'), /exited unsuccessfully/);
-    await fs.writeFile(path.join(root, 'mode'), 'sleep');
-    await assert.rejects(run(root, 'go', AbortSignal.timeout(1500)), { name: 'TimeoutError' });
-    await assert.rejects(run(root, 'go'), /analyzer timed out/);
+    await fs.chmod(root, 0o755);
+    await fs.writeFile(mode, 'failure');
+    await fs.chmod(mode, 0o644);
+    await assert.rejects(run(), /exited unsuccessfully/);
+    await fs.writeFile(mode, 'sleep');
+    await assert.rejects(run({ signal: AbortSignal.timeout(1500) }), { name: 'TimeoutError' });
+    await assert.rejects(run({ timeout: 1500 }), /analyzer timed out/);
     const containers = execFileSync('docker', ['ps', '-a', '--filter', 'name=cockpit-native-', '--format', '{{.Mounts}}'], { encoding: 'utf8' });
-    assert.ok(!containers.includes(path.basename(output)));
-    assert.deepEqual(await fs.readdir(output), []);
+    assert.ok(!containers.includes(path.basename(root)));
   } finally {
-    if (previous !== undefined) process.env.COCKPIT_ANALYZER_IMAGE = previous;
-    else delete process.env.COCKPIT_ANALYZER_IMAGE;
-    await fs.rm(output, { recursive: true, force: true });
     await fs.rm(root, { recursive: true, force: true });
   }
 });
@@ -69,7 +67,7 @@ test('Go resolves a nested module using its actual local replacement', {
     const graph = await run();
     assert.deepEqual(await run(), graph);
     assert.ok(graph.nodes.some(node => node.kind === 'package' && node.name === 'example.com/cockpit-fixture/lib'));
-    assert.ok(graph.edges.some(edge => edge.from === 'main.go' && edge.to.startsWith('package:go:')));
+    assert.ok(graph.edges.some(edge => edge.from === 'main.go' && edge.to.startsWith('package:go:') && edge.configurations?.includes('go.mod')));
     assert.ok(!graph.edges.some(edge => edge.from === 'main.go' && edge.to === 'lib/lib.go'));
     assert.ok(graph.functionGraph.edges.some(edge => edge.sites[0].target.file === 'lib/lib.go'));
     const missing = await fs.mkdtemp(path.join(temp, 'missing-'));
@@ -81,9 +79,127 @@ test('Go resolves a nested module using its actual local replacement', {
     assert.equal(incomplete.edges.length, 0);
     assert.equal(incomplete.functionGraph.edges.length, 0);
     assert.match(incomplete.languageCoverage[0].diagnostics.join(' '), /missing offline dependencies/);
+    assert.ok(incomplete.dependencyIssues?.some(issue => issue.at.file === 'main.go' && issue.specifier === 'example.invalid/missing'));
+    assert.ok(incomplete.externalImports?.some(imported => imported.at.file === 'main.go'
+      && imported.specifier === 'example.invalid/missing' && imported.packageName === 'example.invalid/missing'));
+    const workspace = path.join(missing, 'workspace');
+    await fs.cp(path.resolve(__dirname, '../../core/test/fixtures/nested-go'), workspace, { recursive: true });
+    await fs.writeFile(path.join(workspace, 'go.mod'), 'module example.com/cockpit-fixture\ngo 1.26\n');
+    await fs.writeFile(path.join(workspace, 'go.work'), 'go 1.26\nuse (\n .\n ./lib\n)\n');
+    await fs.appendFile(path.join(workspace, 'lib/lib.go'), '\ntype Worker struct{}\nfunc (Worker) Run() int { return Leaf() }\n');
+    await fs.appendFile(path.join(workspace, 'main.go'), '\nfunc concrete(w alias.Worker) int { return w.Run() }\n' +
+      'func dynamic(w interface{ Run() int }) int { return w.Run() }\n');
+    const workGraph = await require('@cockpit/core').analyzeWorkspace(workspace, { analyzeNative: nativeProvider(temp) });
+    assert.ok(workGraph.edges.some(edge => edge.from === 'main.go' && edge.to.startsWith('package:go:') && edge.configurations?.includes('go.work')));
+    assert.ok(workGraph.functionGraph.edges.some(edge => edge.sites[0].target.file === 'lib/lib.go'));
+    const ids = new Map(workGraph.functionGraph.nodes.map(node => [node.name, node.id]));
+    assert.ok(workGraph.functionGraph.edges.some(edge => edge.caller === ids.get('concrete') && edge.callee === ids.get('Run')));
+    assert.ok(!workGraph.functionGraph.edges.some(edge => edge.caller === ids.get('dynamic')));
   } finally {
     if (previous !== undefined) process.env.COCKPIT_ANALYZER_IMAGE = previous;
     else delete process.env.COCKPIT_ANALYZER_IMAGE;
+    await fs.rm(temp, { recursive: true, force: true });
+  }
+});
+
+test('native analyzers preserve evidence across source layouts and compile contexts', {
+  skip: !process.env.COCKPIT_TEST_ANALYZER_IMAGE
+}, async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-analysis-test-'));
+  const output = path.join(temp, 'output');
+  const root = path.join(temp, 'source');
+  const previous = process.env.COCKPIT_ANALYZER_IMAGE;
+  const write = async (file, content) => {
+    const target = path.join(root, file);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, content);
+  };
+  try {
+    await fs.mkdir(output);
+    process.env.COCKPIT_ANALYZER_IMAGE = process.env.COCKPIT_TEST_ANALYZER_IMAGE;
+    await write('consumer/pom.xml', '<project/>');
+    await write('supplier/build.gradle', 'throw new GradleException("This file must never be executed")');
+    await write('supplier/src/main/java/p/Tool.java',
+      'package p; public final class Tool extends Base { public Tool() {} public int size() { return 1; } }');
+    await write('supplier/src/main/java/p/Base.java',
+      'package p; public class Base { public final int inherited() { return 2; } }');
+    await write('supplier/src/main/java/p/Service.java',
+      'package p; public interface Service { int run(); }');
+    await write('consumer/src/main/java/q/Use.java', 'package q;\nimport p.Tool;\nimport missing.library.Unknown;\n' +
+      'class Use { int use() { return new Tool().size() + new Tool().inherited(); } ' +
+      'int dispatch(p.Service service) { return service.run(); } void unavailable(Missing type) { type.run(); } }');
+    await write('consumer/src/test/java/q/Invalid.java', 'package q; class Invalid { String');
+    await write('maven/pom.xml', '<project><build><sourceDirectory>${project.basedir}/authored</sourceDirectory></build></project>');
+    await write('maven/authored/maven/Configured.java', 'package maven; public class Configured {}');
+    await write('maven/authored/use/Caller.java', 'package use; import maven.Configured; class Caller { Configured field; }');
+    await write('maven/src/main/java/maven/Configured.java', 'package maven; public class Configured {}');
+    await write('gradle/build.gradle', "sourceSets.main.java.srcDirs = ['authored']\n");
+    await write('gradle/authored/gradle/Configured.java', 'package gradle; public class Configured {}');
+    await write('gradle/authored/use/GradleCaller.java', 'package use; import gradle.Configured; class GradleCaller { Configured field; }');
+    await write('gradle/src/main/java/gradle/Configured.java', 'package gradle; public class Configured {}');
+    await write('c/src/example.c', '#include <api.h>\nint f(void){ return HELPER(); }\n');
+    await write('c/include/api.h', '#ifndef CONFIGURED\n#error missing flag\n#endif\nstatic int leaf(void){return 1;}\n#define HELPER leaf\n');
+    await write('c/src/unmapped.c', '#include <api.h>\nint unmapped(void){ return HELPER(); }\n');
+    await write('c/build/debug/compile_commands.json', JSON.stringify([{
+      directory: '/original/checkout/c/build/debug', file: '/original/checkout/c/src/example.c',
+      arguments: ['clang', '-I/original/checkout/c/include', '-DCONFIGURED', '-c', '/original/checkout/c/src/example.c']
+    }, {
+      directory: '/elsewhere', file: '/workspace/c/src/unmapped.c',
+      arguments: ['clang', '-Ic/include', '-DCONFIGURED', '-c', '/workspace/c/src/unmapped.c']
+    }]));
+    await write('c/build/debug/generated.c', 'int generated(void){return 0;}');
+    await write('cpp/shared.h', 'inline int shared() { return WHICH(); }\n');
+    await write('cpp/a.cpp', 'static int a(){return 1;}\n#define WHICH a\n#include "shared.h"\n' +
+      'int zero(); struct Type { Type() { zero(); } }; int fallback(); int defaulted(int value=fallback());\n' +
+      'int main(){ Type item; return sizeof(a()) + defaulted(0); }\n' +
+      'int zero(){return 0;} int fallback(){return 0;} int defaulted(int value){return value;}\n');
+    await write('cpp/b.cpp', 'static int b(){return 2;}\n#define WHICH b\n#include "shared.h"\n');
+    await write('python/pyproject.toml', '[project]\nname="sample"\nversion="1"\ndependencies=["requests>=2", "project-package"]\n[tool.setuptools.package-dir]\n""="source_files"');
+    await write('python/configured.py', 'from project_package import leaf\nfrom requests import Session\nimport os\n');
+    await write('python/source_files/project_package.py', 'def leaf():\n    return 2\n');
+    await write('python/pkg/__init__.py', '');
+    await write('python/pkg/helper.py', 'async  def leaf():\n    return 1\n');
+    await write('python/pkg/main.py', 'from .helper import leaf\nasync def run():\n    mask = "a\u2028b"\n    return await leaf()\nimport project_missing as absent\n');
+    const graph = await require('@cockpit/core').analyzeWorkspace(root, { analyzeNative: nativeProvider(output) });
+    assert.ok(graph.edges.some(edge => edge.from === 'c/src/example.c' && edge.to === 'c/include/api.h'
+      && edge.configurations?.includes('c/build/debug/compile_commands.json')));
+    assert.ok(!graph.nodes.some(node => node.id === 'c/build/debug/generated.c'));
+    assert.ok(graph.edges.some(edge => edge.from === 'python/configured.py' && edge.to === 'python/source_files/project_package.py'
+      && edge.configurations?.includes('python/pyproject.toml')));
+    assert.deepEqual(graph.externalImports?.filter(imported => imported.at.file === 'python/configured.py')
+      .map(imported => [imported.specifier, imported.packageName]), [['requests', 'requests']]);
+    assert.ok(graph.edges.some(edge => edge.from === 'maven/authored/use/Caller.java' && edge.to === 'maven/authored/maven/Configured.java'
+      && edge.configurations?.includes('maven/pom.xml')));
+    assert.ok(graph.edges.some(edge => edge.from === 'gradle/authored/use/GradleCaller.java' && edge.to === 'gradle/authored/gradle/Configured.java'
+      && edge.configurations?.includes('gradle/build.gradle')));
+    assert.ok(!graph.edges.some(edge => edge.from === 'c/src/unmapped.c' && edge.to === 'c/include/api.h'));
+    const issues = graph.dependencyIssues ?? [];
+    assert.ok(issues.some(issue => issue.at.file === 'c/src/unmapped.c' && issue.specifier === 'api.h'));
+    assert.ok(issues.some(issue => issue.at.file.endsWith('/Use.java') && issue.specifier === 'missing.library.Unknown'));
+    assert.ok(issues.some(issue => issue.at.file === 'python/pkg/main.py' && issue.specifier === 'project_missing'));
+    assert.ok(!issues.some(issue => issue.at.file === 'python/pkg/main.py' && issue.specifier?.includes('leaf')));
+    assert.equal(graph.nodes.find(node => node.id === 'c/include/api.h').language, 'c');
+    assert.equal(graph.nodes.find(node => node.id === 'cpp/shared.h').language, 'cpp');
+    const byId = new Map(graph.functionGraph.nodes.map(node => [node.id, node]));
+    const call = (from, to) => graph.functionGraph.edges.find(edge =>
+      byId.get(edge.caller)?.name === from && byId.get(edge.callee)?.name === to);
+    assert.ok(call('use', 'size'));
+    assert.equal(call('use', 'Tool').kind, 'construct');
+    assert.match(call('use', 'inherited').sites[0].target.file, /\/Base\.java$/);
+    assert.equal(call('dispatch', 'run'), undefined);
+    assert.ok(graph.functionGraph.unresolved.some(item => item.status === 'ambiguous' && item.reason.includes('virtual dispatch')));
+    assert.match(graph.languageCoverage.find(item => item.language === 'java').diagnostics.join(' '), /could not be parsed/);
+    assert.equal(call('run', 'leaf').sites[0].at.startLine, 3);
+    assert.ok(call('main', 'Type'));
+    assert.equal(call('main', 'a'), undefined, 'sizeof expressions must not create runtime calls');
+    assert.ok(call('main', 'defaulted'));
+    assert.ok(!graph.functionGraph.edges.some(edge => byId.get(edge.callee)?.name === 'fallback'));
+    assert.ok(!graph.functionGraph.moduleCalls.some(site => byId.get(site.callee)?.name === 'fallback'));
+    assert.ok(!graph.functionGraph.edges.some(edge => byId.get(edge.caller)?.name === 'shared'));
+    assert.ok(graph.functionGraph.unresolved.some(item => item.status === 'ambiguous' && item.reason.includes('translation-unit configurations')));
+  } finally {
+    if (previous === undefined) delete process.env.COCKPIT_ANALYZER_IMAGE;
+    else process.env.COCKPIT_ANALYZER_IMAGE = previous;
     await fs.rm(temp, { recursive: true, force: true });
   }
 });

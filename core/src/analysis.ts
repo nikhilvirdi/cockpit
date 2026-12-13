@@ -9,187 +9,70 @@ import { createAnalysisProject, getGraphProject } from './engine';
 import { buildFunctionGraph } from './functionGraph';
 
 /**
- * Detects all elementary cycles in the graph using Johnson's algorithm with Tarjan's SCC.
+ * Finds cyclic strongly connected components with Tarjan's algorithm.
  */
 export function detectCycles(
   nodes: { id: string }[],
-  edges: { from: string; to: string }[],
-  maxCycles: number = 500
+  edges: { from: string; to: string }[]
 ): string[][] {
-  const nodeIds = nodes.map(n => n.id).sort();
-  const nodeIndex = new Map<string, number>();
-  nodeIds.forEach((id, idx) => nodeIndex.set(id, idx));
-
-  // Build adjacency list
-  const adj = new Map<string, string[]>();
-  for (const id of nodeIds) {
-    adj.set(id, []);
-  }
-  for (const edge of edges) {
-    if (adj.has(edge.from) && adj.has(edge.to)) {
-      adj.get(edge.from)!.push(edge.to);
-    }
+  const adjacency = new Map<string, string[]>(nodes.map(({ id }) => [id, []]));
+  for (const { from, to } of edges) {
+    if (adjacency.has(to)) adjacency.get(from)?.push(to);
   }
 
-  // Tarjan's Strongly Connected Components on a subset of nodes
-  function getSCCs(subgraphSet: Set<string>): string[][] {
-    let index = 0;
-    const indices = new Map<string, number>();
-    const lowlink = new Map<string, number>();
-    const onStack = new Set<string>();
-    const stack: string[] = [];
-    const sccs: string[][] = [];
-
-    function strongConnect(v: string) {
-      indices.set(v, index);
-      lowlink.set(v, index);
-      index++;
-      stack.push(v);
-      onStack.add(v);
-
-      const neighbors = adj.get(v) || [];
-      for (const w of neighbors) {
-        if (!subgraphSet.has(w)) continue;
-        if (!indices.has(w)) {
-          strongConnect(w);
-          lowlink.set(v, Math.min(lowlink.get(v)!, lowlink.get(w)!));
-        } else if (onStack.has(w)) {
-          lowlink.set(v, Math.min(lowlink.get(v)!, indices.get(w)!));
-        }
-      }
-
-      if (lowlink.get(v) === indices.get(v)) {
-        const scc: string[] = [];
-        while (true) {
-          const w = stack.pop()!;
-          onStack.delete(w);
-          scc.push(w);
-          if (w === v) break;
-        }
-        sccs.push(scc);
-      }
-    }
-
-    for (const v of subgraphSet) {
-      if (!indices.has(v)) {
-        strongConnect(v);
-      }
-    }
-
-    return sccs;
-  }
-
+  const indices = new Map<string, number>();
+  const stack: string[] = [];
+  const onStack = new Set<string>();
+  const frames: { id: string; low: number; next: number }[] = [];
   const cycles: string[][] = [];
-  let sIdx = 0;
 
-  while (sIdx < nodeIds.length && cycles.length < maxCycles) {
-    const subNodes = new Set<string>();
-    for (let i = sIdx; i < nodeIds.length; i++) {
-      subNodes.add(nodeIds[i]);
-    }
-
-    const sccs = getSCCs(subNodes);
-
-    let minScc: string[] | null = null;
-    let minStartIdx = Infinity;
-    let minStartNode: string | null = null;
-
-    for (const scc of sccs) {
-      const isNonTrivial =
-        scc.length > 1 || (scc.length === 1 && (adj.get(scc[0]) || []).includes(scc[0]));
-      if (isNonTrivial) {
-        for (const node of scc) {
-          const idx = nodeIndex.get(node)!;
-          if (idx < minStartIdx) {
-            minStartIdx = idx;
-            minStartNode = node;
-            minScc = scc;
-          }
-        }
-      }
-    }
-
-    if (!minScc || minStartNode === null) {
-      break;
-    }
-
-    const s = minStartNode;
-    sIdx = minStartIdx;
-
-    const sccSet = new Set(minScc);
-    const blocked = new Set<string>();
-    const B = new Map<string, Set<string>>();
-    const stack: string[] = [];
-
-    function unblock(u: string) {
-      blocked.delete(u);
-      const bSet = B.get(u);
-      if (bSet) {
-        for (const w of bSet) {
-          if (blocked.has(w)) {
-            unblock(w);
-          }
-        }
-        bSet.clear();
-      }
-    }
-
-    function circuit(v: string): boolean {
-      if (cycles.length >= maxCycles) return false;
-      let f = false;
-      stack.push(v);
-      blocked.add(v);
-
-      const neighbors = adj.get(v) || [];
-      for (const w of neighbors) {
-        if (!sccSet.has(w)) continue;
-        if (w === s) {
-          cycles.push([...stack]);
-          f = true;
-          if (cycles.length >= maxCycles) break;
-        } else if (!blocked.has(w)) {
-          if (circuit(w)) {
-            f = true;
-          }
-        }
-      }
-
-      if (f) {
-        unblock(v);
-      } else {
-        for (const w of neighbors) {
-          if (!sccSet.has(w)) continue;
-          let bSet = B.get(w);
-          if (!bSet) {
-            bSet = new Set();
-            B.set(w, bSet);
-          }
-          bSet.add(v);
-        }
-      }
-
-      stack.pop();
-      return f;
-    }
-
-    circuit(s);
-    sIdx++;
+  function visit(id: string) {
+    const index = indices.size;
+    indices.set(id, index);
+    stack.push(id);
+    onStack.add(id);
+    frames.push({ id, low: index, next: 0 });
   }
 
-  // Sort cycles by length, then alphabetically for deterministic output
-  cycles.sort((a, b) => {
-    if (a.length !== b.length) return a.length - b.length;
-    return a.join('>').localeCompare(b.join('>'));
-  });
+  for (const root of adjacency.keys()) {
+    if (indices.has(root)) continue;
+    visit(root);
+    while (frames.length) {
+      const frame = frames[frames.length - 1];
+      const neighbors = adjacency.get(frame.id)!;
+      if (frame.next < neighbors.length) {
+        const neighbor = neighbors[frame.next++];
+        const index = indices.get(neighbor);
+        if (index === undefined) visit(neighbor);
+        else if (onStack.has(neighbor)) frame.low = Math.min(frame.low, index);
+        continue;
+      }
 
-  return cycles;
+      frames.pop();
+      const parent = frames.at(-1);
+      if (parent) parent.low = Math.min(parent.low, frame.low);
+      if (frame.low !== indices.get(frame.id)) continue;
+
+      const component: string[] = [];
+      do {
+        const member = stack.pop()!;
+        onStack.delete(member);
+        component.push(member);
+      } while (component.at(-1) !== frame.id);
+      if (component.length > 1 || neighbors.includes(frame.id)) {
+        cycles.push(component.sort((a, b) => a.localeCompare(b)));
+      }
+    }
+  }
+
+  return cycles.sort((a, b) => a.length - b.length || a[0].localeCompare(b[0]));
 }
 
 /**
  * Adds file cycles, symbol references, and callable dependencies to an import graph.
  *
  * @param graph Input dependency graph with { nodes, edges }
- * @param options Optional configuration including rootDir and maxCycles
+ * @param options Optional configuration including rootDir
  * @returns Serializable analyzed graph with repository-relative paths
  */
 export function analyzeDependencyGraph(
@@ -206,7 +89,9 @@ export function analyzeDependencyGraph(
   return {
     nodes: nodes.map(({ id }) => ({ id, path: id })),
     edges,
-    analysis: { cycles: detectCycles(nodes, edges, options?.maxCycles) },
+    ...(graph.dependencyIssues && { dependencyIssues: graph.dependencyIssues }),
+    ...(graph.externalImports && { externalImports: graph.externalImports }),
+    analysis: { cycles: detectCycles(nodes, edges) },
     symbolUsage: traceSymbolUsages(project, nodes, edges, rootDir, fileConfigs),
     functionGraph: buildFunctionGraph(project, nodes, rootDir, diagnostics)
   };

@@ -29,6 +29,8 @@ COPY --from=build /opt/cockpit/jars ./jars
 COPY --from=build /opt/cockpit/Analyze*.class ./
 COPY --from=build /opt/cockpit/clang-analyze .
 COPY python.py run.sh ./
+RUN sed -i 's/\r$//' run.sh
+COPY smoke ./smoke
 ENV PATH="/usr/local/go/bin:/usr/bin:/bin" GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOTELEMETRY=off \
     GOPACKAGESDRIVER=off GOENV=off CGO_ENABLED=0 GOCACHE=/tmp/go-cache GOPATH=/tmp/go GIT_CONFIG_NOSYSTEM=1
 ENTRYPOINT ["/bin/sh", "/opt/cockpit/run.sh"]

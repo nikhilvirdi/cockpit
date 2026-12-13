@@ -1,52 +1,77 @@
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { CallableNode, DependencyKind, FunctionGraph, GraphEdge, GraphNode, IndexedLanguage, LanguageCoverage, SourceRange } from './types';
+import type { CallableNode, DependencyIssue, DependencyKind, ExternalImport, FunctionGraph, GraphEdge, GraphNode, IndexedLanguage, LanguageCoverage, SourceRange } from './types';
 
 export type NativeLanguage = Exclude<IndexedLanguage, 'cpp'>;
 export type NativeOutput = { bytes: Uint8Array; sourceHashes: ReadonlyMap<string, string> };
 export type NativeProvider = (root: string, language: NativeLanguage, signal?: AbortSignal) => Promise<NativeOutput | undefined>;
+export const nativeProtocolVersion = 1;
 export const nativeTools: Record<NativeLanguage, string> = {
   python: 'jedi 0.19.2', go: 'go/packages v0.52.0', java: 'javaparser 3.27.1', c: 'clang 19.1.7'
 };
 
+/** An analyzer failure with an operator-facing message safe to include in coverage. */
+export class NativeAnalysisError extends Error {
+  constructor(readonly code: string, message: string) { super(message); }
+}
+
 export interface NativeGraph {
   nodes: GraphNode[];
   edges: GraphEdge[];
+  dependencyIssues: DependencyIssue[];
+  externalImports: ExternalImport[];
   functions: FunctionGraph;
   coverage: LanguageCoverage[];
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const tuple = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
-const tables = ['files', 'packages', 'callables', 'dependencies', 'calls', 'diagnostics'] as const;
 const fileKinds = new Set<DependencyKind>(['import', 'include', 'reference']);
 const callableKinds = new Set<CallableNode['kind']>(['function', 'method', 'static-method', 'constructor']);
 
 function rows(value: unknown): unknown[] {
   if (value == null) return [];
-  if (!Array.isArray(value) || value.length > 200_000) throw new Error('Analyzer protocol row limit exceeded.');
+  if (!Array.isArray(value) || value.length > 200_000) throw new NativeAnalysisError('analyzer_output_invalid',
+    'The isolated analyzer returned invalid or oversized result tables.');
   return value;
 }
 
 export function emptyNative(files: GraphNode[], language: NativeLanguage, message?: string): NativeGraph {
   const languages = new Set(files.flatMap(node => node.language ? [node.language] : []));
   if (!languages.size) languages.add(language);
-  return { nodes: files, edges: [], functions: { nodes: [], edges: [], moduleCalls: [], unresolved: [], diagnostics: [],
+  return { nodes: files, edges: [], dependencyIssues: [], externalImports: [], functions: { nodes: [], edges: [], moduleCalls: [], unresolved: [], diagnostics: [],
     coverage: 'unavailable' }, coverage: [...languages].sort().map(name => ({
     language: name, root: '.', status: 'unavailable', analyzer: nativeTools[language], diagnostics: message ? [message] : []
   })) };
 }
 
-export function normalizeNative(root: string, language: NativeLanguage, files: GraphNode[], output: NativeOutput): NativeGraph {
-  if (output.bytes.byteLength > 12 * 1024 * 1024) throw new Error('Analyzer result exceeds the byte limit.');
-  const raw: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(output.bytes));
-  if (!isObject(raw) || raw.version !== 1 || raw.tool !== nativeTools[language] || !Object.hasOwn(raw, 'files')) {
-    throw new Error('Analyzer protocol version or tool version is unsupported.');
+export function readNativeResult(bytes: Uint8Array, language: NativeLanguage) {
+  if (bytes.byteLength > 12 * 1024 * 1024) throw new NativeAnalysisError('analyzer_output_invalid',
+    'The isolated analyzer result exceeds the byte limit.');
+  let raw: unknown;
+  try {
+    raw = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    throw new NativeAnalysisError('analyzer_output_invalid', 'The isolated analyzer returned invalid JSON.');
   }
-  const input = Object.fromEntries(tables.map(key => [key, rows(raw[key])])) as Record<typeof tables[number], unknown[]>;
+  if (!isObject(raw) || typeof raw.version !== 'number' || typeof raw.tool !== 'string' || !Object.hasOwn(raw, 'files')) {
+    throw new NativeAnalysisError('analyzer_output_invalid', 'The isolated analyzer returned an invalid result envelope.');
+  }
+  if (raw.version !== nativeProtocolVersion || raw.tool !== nativeTools[language]) {
+    throw new NativeAnalysisError('analyzer_version_mismatch',
+      'The analyzer protocol or tool version is incompatible. Rebuild or provision an image for this Cockpit version.');
+  }
+  return { files: rows(raw.files), packages: rows(raw.packages), callables: rows(raw.callables),
+    dependencies: rows(raw.dependencies), dependencyIssues: rows(raw.dependencyIssues), externalImports: rows(raw.externalImports),
+    calls: rows(raw.calls), diagnostics: rows(raw.diagnostics) };
+}
+
+export function normalizeNative(root: string, language: NativeLanguage, files: GraphNode[], output: NativeOutput): NativeGraph {
+  const input = readNativeResult(output.bytes, language);
   const result = emptyNative(files, language);
   const nodes = new Map(files.map(node => [node.id, node]));
+  const relationshipModes = new Set<LanguageCoverage['language'] | undefined>();
   const source = new Map<string, string[] | undefined>();
   let rejected = false;
   function lines(file: unknown) {
@@ -129,7 +154,7 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
   const edges = new Map<string, GraphEdge>();
   const edgeSites = new Map<string, Set<string>>();
   for (const row of input.dependencies) {
-    const [location, supplier, relation] = tuple(row);
+    const [location, supplier, relation, configuration] = tuple(row);
     const at = range(location);
     const kind = relation === 'package' ? 'import' : relation as DependencyKind;
     if (!at || typeof supplier !== 'string' || !fileKinds.has(kind) || !verified.has(at.file) && kind !== 'include') {
@@ -144,21 +169,54 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
       nodes.set(target, { id: target, path: name, name, language: 'go', kind: 'package' });
     } else if (!lines(supplier)) { rejected = true; continue; }
     if (target === at.file) continue;
+    relationshipModes.add(nodes.get(at.file)?.language);
     const key = JSON.stringify([at.file, target]);
+    let edge = edges.get(key);
+    if (!edge) {
+      edge = { from: at.file, to: target, kind, evidence: [] };
+      edges.set(key, edge);
+    }
+    for (const context of (Array.isArray(configuration) ? configuration.slice(0, 16) : [configuration])) {
+      if (typeof context === 'string' && output.sourceHashes.has(context) &&
+        !edge.configurations?.includes(context)) (edge.configurations ??= []).push(context);
+    }
     const unique = JSON.stringify([kind, declarationKey(at)]);
     const sites = edgeSites.get(key) ?? new Set<string>();
     if (sites.has(unique)) continue;
     sites.add(unique);
     edgeSites.set(key, sites);
-    const edge = edges.get(key);
-    if (!edge) edges.set(key, { from: at.file, to: target, kind, evidence: [at] });
-    else if (edge.kind === kind) edge.evidence!.push(at);
+    if (edge.kind === kind) edge.evidence!.push(at);
     else ((edge.additionalEvidence ??= {})[kind] ??= []).push(at);
   }
   const callEdges = new Map<string, FunctionGraph['edges'][number]>();
+  const importsSeen = new Set<string>();
+  for (const row of input.externalImports) {
+    const [location, specifier, packageName] = tuple(row);
+    const at = range(location);
+    if (!at || !verified.has(at.file) || typeof specifier !== 'string' || !specifier || specifier.length > 1024 ||
+      typeof packageName !== 'string' || !packageName || packageName.length > 1024) { rejected = true; continue; }
+    const key = JSON.stringify([declarationKey(at), specifier, packageName]);
+    if (importsSeen.has(key)) continue;
+    importsSeen.add(key);
+    result.externalImports.push({ at, specifier, packageName });
+  }
+  const issueSites = new Set<string>();
+  for (const row of input.dependencyIssues) {
+    const [location, specifier, kind, reason] = tuple(row);
+    const at = range(location);
+    if (!at || !verified.has(at.file) || kind !== 'import' && kind !== 'include' ||
+      typeof specifier !== 'string' || !specifier || specifier.length > 1024 || typeof reason !== 'string' || !reason) {
+      rejected = true;
+      continue;
+    }
+    const key = JSON.stringify([declarationKey(at), kind, specifier]);
+    if (issueSites.has(key)) continue;
+    issueSites.add(key);
+    result.dependencyIssues.push({ at, kind, specifier, reason: cleanDiagnostic(reason) });
+  }
   const seenSites = new Set<string>();
   for (const row of input.calls) {
-    const [location, enclosing, destination, kind, reason, candidate, selected] = tuple(row);
+    const [location, enclosing, destination, kind, reason, candidate, selected, classification] = tuple(row);
     const at = range(location);
     const lookup = (value: unknown) => {
       const location = range(value);
@@ -178,11 +236,12 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
       continue;
     }
     const key = JSON.stringify([caller?.id, target?.id, kind]);
-    const siteKey = JSON.stringify([key, declarationKey(at), possible?.id]);
+    const signature = target && range(selected);
+    const siteKey = JSON.stringify([key, declarationKey(at), possible?.id, signature && declarationKey(signature)]);
     if (seenSites.has(siteKey)) continue;
     seenSites.add(siteKey);
     if (target) {
-      const signature = range(selected);
+      relationshipModes.add(nodes.get(at.file)?.language);
       const site = { at, target: target.declaration, ...(signature && { signature }) };
       if (!caller) result.functions.moduleCalls.push({ ...site, callee: target.id, kind });
       else {
@@ -191,7 +250,7 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
         callEdges.set(key, edge);
       }
     } else if (typeof reason === 'string') {
-      result.functions.unresolved.push({ at, caller: caller?.id, status: possible ? 'ambiguous' : 'unresolved',
+      result.functions.unresolved.push({ at, caller: caller?.id, status: possible || classification === 'ambiguous' ? 'ambiguous' : 'unresolved',
         reason: cleanDiagnostic(reason), ...(possible && { candidates: [possible.id] }) });
     }
   }
@@ -199,9 +258,11 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
     a.startColumn - b.startColumn || a.endLine - b.endLine || a.endColumn - b.endColumn;
   for (const edge of edges.values()) {
     edge.evidence?.sort(compare);
+    edge.configurations?.sort();
     for (const sites of Object.values(edge.additionalEvidence ?? {})) sites.sort(compare);
   }
-  for (const edge of callEdges.values()) edge.sites.sort((a, b) => compare(a.at, b.at));
+  for (const edge of callEdges.values()) edge.sites.sort((a, b) => compare(a.at, b.at)
+    || (a.signature && b.signature ? compare(a.signature, b.signature) : Number(!!a.signature) - Number(!!b.signature)));
   result.nodes = [...nodes.values()];
   result.edges = [...edges.values()];
   result.functions.nodes = [...declarations.values()];
@@ -219,6 +280,11 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
   for (const coverage of result.coverage) {
     coverage.status = verifiedModes.has(coverage.language) ? 'partial' : 'unavailable';
     coverage.diagnostics = [...diagnostics].sort();
+    if (coverage.status === 'unavailable') {
+      coverage.diagnostics.push('The analyzer returned no verified source files for this language.');
+    } else if (!relationshipModes.has(coverage.language)) {
+      coverage.diagnostics.push('The analyzer completed without finding confirmed relationships in the verified files.');
+    }
   }
   return result;
 }

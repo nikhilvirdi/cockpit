@@ -4,9 +4,11 @@ import { readGraph } from '../src/graphData.ts';
 import { filterFileList } from '../src/folderScanner.ts';
 import { edgeKey, indexGraphs, location, NODE_LIMIT, projectGraph } from '../src/graphView.ts';
 
-const selected = ['demo/build/compile_commands.json', 'demo/build/generated.cpp', 'demo/src/main.cpp']
+const selected = ['demo/build/debug/compile_commands.json', 'demo/build/generated.cpp', 'demo/node_modules/build/compile_commands.json', 'demo/src/main.cpp']
   .map(webkitRelativePath => ({ webkitRelativePath, name: webkitRelativePath.split('/').at(-1) })) as unknown as FileList;
-assert.deepEqual(filterFileList(selected).map(file => file.relativePath), ['build/compile_commands.json', 'src/main.cpp']);
+const scanned = filterFileList(selected);
+assert.deepEqual(scanned.files.map(file => file.relativePath), ['build/debug/compile_commands.json', 'src/main.cpp']);
+assert.deepEqual(scanned.exclusions, [{ kind: 'directory', count: 2, examples: ['build', 'node_modules'] }]);
 
 const fixture = JSON.parse(readFileSync(new URL('./large-graph.json', import.meta.url), 'utf8'));
 const large = indexGraphs(readGraph(fixture)).files;

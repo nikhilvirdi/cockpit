@@ -1,27 +1,36 @@
 const express = require('express');
 const cors = require('cors');
-const { simpleGit } = require('simple-git');
 const os = require('os');
-const fs = require('fs');
+const { once } = require('node:events');
+const fs = require('node:fs/promises');
 const path = require('path');
 const multer = require('multer');
-const AdmZip = require('adm-zip');
-const { analyzeWorkspace } = require('@cockpit/core');
+const { analyzeWorkspace, exclusionReport } = require('@cockpit/core');
 const { nativeProvider } = require('./native-runner');
+const { createNativeReadiness } = require('./native-health');
+const { cloneRepository } = require('./repository');
+const { extractZip } = require('./archive');
+const { IngestionError, ingestionLimits } = require('./ingestion');
+const { retainSourceExcerpts } = require('./source-excerpts');
 
 const app = express();
 const PORT = process.env.PORT || 4000;
+const nativeReadiness = createNativeReadiness();
 
 app.use(cors());
 app.use(express.json());
 
-const MAX_UPLOAD_SIZE = process.env.MAX_UPLOAD_SIZE ? parseInt(process.env.MAX_UPLOAD_SIZE, 10) : 50 * 1024 * 1024; // 50MB limit
-const MAX_FILE_COUNT = process.env.MAX_FILE_COUNT ? parseInt(process.env.MAX_FILE_COUNT, 10) : 5000;
+const limits = ingestionLimits();
 
 const upload = multer({
-  storage: multer.memoryStorage(),
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, os.tmpdir()),
+    filename: (_req, _file, cb) => cb(null, `cockpit-bundle-${Date.now()}-${Math.random().toString(36).slice(2)}.zip`)
+  }),
   limits: {
-    fileSize: MAX_UPLOAD_SIZE
+    fileSize: limits.maxBytes + 1,
+    files: 1,
+    fields: 0
   }
 });
 
@@ -55,65 +64,55 @@ function validateGitHubUrl(rawUrl) {
   return { valid: true, cleanUrl: `https://github.com/${owner}/${repo}.git` };
 }
 
-async function cloneRepository(repoUrl, targetDir, timeoutMs = 60000) {
-  const git = simpleGit();
-  let timeoutHandle;
+const receiveBundle = upload.single('bundle');
+let active = 0;
 
-  const timeoutPromise = new Promise((_, reject) => {
-    timeoutHandle = setTimeout(() => {
-      const err = new Error(`Clone timed out after ${timeoutMs / 1000} seconds`);
-      err.name = 'TimeoutError';
-      reject(err);
-    }, timeoutMs);
-  });
-
+async function removeWorkspace(directory) {
+  if (!directory) return;
   try {
-    await Promise.race([
-      git.clone(repoUrl, targetDir, ['--depth', '1', '--no-tags', '--single-branch']),
-      timeoutPromise
-    ]);
-  } finally {
-    clearTimeout(timeoutHandle);
+    await fs.rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  } catch (error) {
+    console.error('Failed to clean up an analysis workspace.', error.code ?? error.name);
   }
 }
 
-/**
- * Executes the core graph analysis pipeline on a target directory,
- * ensures temporary directory cleanup in a finally block,
- * and handles pipeline errors with proper HTTP responses.
- */
-async function analyzeDirectoryAndRespond(targetDir, res, sourceLabel = 'workspace') {
-  const controller = new AbortController();
-  const cancel = () => controller.abort();
-  res.once('close', cancel);
-  let analysisDir;
-  try {
-    console.log(`Analyzing repository graph in ${targetDir} (${sourceLabel})...`);
-    let graph;
+// Bound acquisition and analysis together, including cleanup after client cancellation.
+function ingest(prefix, acquire) {
+  return async (req, res) => {
+    if (active >= 2) return res.status(503).json({ error: 'Analysis capacity is busy. Retry after another analysis finishes.' });
+    active++;
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    res.once('close', cancel);
+    let target, analysisDir, graph, failure;
     try {
-      analysisDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-native-'));
-      graph = await analyzeWorkspace(targetDir, { analyzeNative: nativeProvider(analysisDir), signal: controller.signal });
-    } catch (analysisErr) {
-      if (controller.signal.aborted) return;
-      console.error(`Analysis error (${sourceLabel}):`, analysisErr);
-      return res.status(500).json({
-        error: 'Analysis pipeline failed on the provided codebase.'
+      const workspace = async () => (target = await fs.mkdtemp(path.join(os.tmpdir(), prefix)));
+      const exclusions = exclusionReport();
+      const source = await acquire(req, res, controller.signal, workspace, exclusions.add);
+      controller.signal.throwIfAborted();
+      analysisDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-native-'));
+      graph = await analyzeWorkspace(target, {
+        analyzeNative: nativeProvider(analysisDir), signal: controller.signal, initialExclusions: exclusions.groups(),
       });
-    }
-
-    console.log(`Analysis complete (${sourceLabel}): ${graph.nodes.length} nodes, ${graph.edges.length} edges.`);
-    if (!controller.signal.aborted) return res.status(200).json(graph);
-  } finally {
-    res.off('close', cancel);
-    for (const directory of [targetDir, analysisDir]) {
-      if (!directory) continue;
-      try {
-        fs.rmSync(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-      } catch (cleanupErr) {
-        console.error('Failed to clean up analysis directory:', cleanupErr);
+      graph.source = source;
+      graph.sourceExcerpts = await retainSourceExcerpts(target, graph, controller.signal);
+    } catch (error) {
+      if (controller.signal.aborted || res.destroyed) return;
+      if (error instanceof IngestionError) failure = error;
+      else if (error.name === 'TimeoutError') failure = new IngestionError(408, 'Clone timed out. The repository took too long to download.');
+      else {
+        console.error('Analysis pipeline failed.', error.code ?? error.name);
+        failure = new IngestionError(500, 'Analysis pipeline failed on the provided codebase.');
       }
+    } finally {
+      await removeWorkspace(target);
+      await removeWorkspace(analysisDir);
+      res.off('close', cancel);
+      active--;
     }
-  }
+    if (controller.signal.aborted || res.destroyed) return;
+    return failure ? res.status(failure.status).json({ error: failure.message }) : res.json(graph);
+  };
 }
 
 // Health check endpoint
@@ -121,134 +120,64 @@ app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', message: 'Cockpit server is running' });
 });
 
-// Analyze GitHub repository endpoint
-app.post('/api/analyze', async (req, res) => {
-  const { repoUrl } = req.body || {};
+app.get('/api/health/native', async (_req, res) => {
+  const result = await nativeReadiness(process.env.COCKPIT_ANALYZER_IMAGE);
+  res.set('Cache-Control', 'no-store');
+  if (result.status === 'ready') return res.json({ status: result.status });
+  return res.status(503).json(result);
+});
 
-  // 1. Validate GitHub URL
-  const validation = validateGitHubUrl(repoUrl);
-  if (!validation.valid) {
-    return res.status(400).json({ error: validation.error });
-  }
+app.post('/api/analyze', ingest('cockpit-repo-', async (req, _res, signal, workspace, onExcluded) => {
+  const validation = validateGitHubUrl(req.body?.repoUrl);
+  if (!validation.valid) throw new IngestionError(400, validation.error);
+  const commit = await cloneRepository(validation.cleanUrl, await workspace(), { ...limits, signal, onExcluded });
+  return { kind: 'github', url: validation.cleanUrl.slice(0, -4), commit };
+}));
 
-  // 2. Create unique temp directory
-  let tempDir;
+app.post('/api/analyze-upload', ingest('cockpit-upload-', async (req, res, signal, workspace) => {
+  let uploadZipPath;
   try {
-    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-repo-'));
-  } catch (err) {
-    console.error('Failed to create temp directory:', err);
-    return res.status(500).json({ error: 'Internal server error creating workspace' });
-  }
-
-  // 3. Shallow-clone into temp directory with timeout
-  console.log(`Cloning ${validation.cleanUrl} into ${tempDir}...`);
-  try {
-    await cloneRepository(validation.cleanUrl, tempDir, 60000);
-  } catch (cloneErr) {
-    console.error('Clone error:', cloneErr);
-    if (tempDir && fs.existsSync(tempDir)) {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    }
-    if (cloneErr.name === 'TimeoutError') {
-      return res.status(408).json({
-        error: 'Clone timed out. The repository took too long to download.'
+    await new Promise((resolve, reject) => {
+      receiveBundle(req, res, error => {
+        if (!error) resolve();
+        else if (error.code === 'LIMIT_FILE_SIZE') reject(new IngestionError(413, 'Uploaded zip exceeds the maximum size limit.'));
+        else reject(new IngestionError(400, 'Could not read the uploaded zip bundle.'));
       });
-    }
-    return res.status(422).json({
-      error: 'Failed to clone repository. Ensure the repository exists and is public.'
     });
+    uploadZipPath = req.file?.path;
+    signal.throwIfAborted();
+    if (!uploadZipPath) throw new IngestionError(400, 'No zip file provided in request. Expected field "bundle".');
+
+    await extractZip(uploadZipPath, await workspace(), { ...limits, signal });
+    return { kind: 'upload' };
+  } finally {
+    if (uploadZipPath) {
+      await fs.unlink(uploadZipPath).catch(() => {});
+    }
   }
+}));
 
-  // 4. Run shared analysis pipeline
-  return analyzeDirectoryAndRespond(tempDir, res, validation.cleanUrl);
+app.use((error, _req, res, next) => {
+  if (res.headersSent) return next(error);
+  if (error.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON request body.' });
+  if (error.type === 'entity.too.large') return res.status(413).json({ error: 'Request body exceeds the maximum size.' });
+  return res.status(500).json({ error: 'Could not handle the request.' });
 });
 
-// Analyze uploaded local folder zip endpoint
-app.post('/api/analyze-upload', (req, res) => {
-  upload.single('bundle')(req, res, async (err) => {
-    if (err) {
-      if (err.code === 'LIMIT_FILE_SIZE') {
-        return res.status(413).json({
-          error: `Uploaded file exceeds the maximum size limit of ${MAX_UPLOAD_SIZE / (1024 * 1024)}MB.`
-        });
-      }
-      return res.status(400).json({ error: `Upload error: ${err.message}` });
-    }
-
-    if (!req.file || !req.file.buffer) {
-      return res.status(400).json({ error: 'No zip file provided in request. Expected field "bundle".' });
-    }
-
-    let tempDir;
-    try {
-      tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-upload-'));
-    } catch (err) {
-      console.error('Failed to create temp directory:', err);
-      return res.status(500).json({ error: 'Internal server error creating workspace' });
-    }
-
-    try {
-      let zip;
-      try {
-        zip = new AdmZip(req.file.buffer);
-      } catch (zipErr) {
-        fs.rmSync(tempDir, { recursive: true, force: true });
-        return res.status(400).json({ error: 'Invalid zip archive: failed to parse zip buffer.' });
-      }
-
-      const zipEntries = zip.getEntries();
-      if (zipEntries.length > MAX_FILE_COUNT) {
-        fs.rmSync(tempDir, { recursive: true, force: true });
-        return res.status(413).json({
-          error: `Zip contains too many files (${zipEntries.length} > ${MAX_FILE_COUNT} limit).`
-        });
-      }
-      if (zipEntries.reduce((size, entry) => size + entry.header.size, 0) > MAX_UPLOAD_SIZE) {
-        fs.rmSync(tempDir, { recursive: true, force: true });
-        return res.status(413).json({ error: 'Expanded zip exceeds the maximum size limit.' });
-      }
-
-      const normalizedTempDir = path.resolve(tempDir);
-
-      for (const entry of zipEntries) {
-        if (entry.isDirectory) continue;
-        const entryName = entry.entryName.replace(/\\/g, '/');
-
-        // Security check: Zip-slip path traversal guard
-        if (entryName.split('/').some(part => !part || /[. ]$|[<>:"|?*\x00-\x1f]/.test(part)
-          || /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:[ .]|$)/i.test(part))
-          || ((entry.attr >>> 16) & 0o170000) === 0o120000) {
-          fs.rmSync(tempDir, { recursive: true, force: true });
-          return res.status(400).json({ error: 'Malicious path traversal detected in zip archive.' });
-        }
-
-        const targetPath = path.resolve(normalizedTempDir, entryName);
-
-        if (!targetPath.startsWith(normalizedTempDir + path.sep) && targetPath !== normalizedTempDir) {
-          fs.rmSync(tempDir, { recursive: true, force: true });
-          return res.status(400).json({ error: 'Malicious path traversal detected in zip archive.' });
-        }
-
-        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-        fs.writeFileSync(targetPath, entry.getData(), { flag: 'wx' });
-      }
-    } catch (extractErr) {
-      console.error('Failed to extract zip:', extractErr);
-      if (tempDir && fs.existsSync(tempDir)) {
-        fs.rmSync(tempDir, { recursive: true, force: true });
-      }
-      return res.status(400).json({ error: 'Failed to extract uploaded zip archive.' });
-    }
-
-    // Run shared analysis pipeline on extracted temp directory
-    return analyzeDirectoryAndRespond(tempDir, res, req.file.originalname || 'uploaded-folder');
-  });
-});
-
-if (require.main === module) {
-  app.listen(PORT, () => {
-    console.log(`Cockpit backend listening on http://localhost:${PORT}`);
-  });
+async function startBackend() {
+  const readiness = await nativeReadiness(process.env.COCKPIT_ANALYZER_IMAGE);
+  if (readiness.status !== 'ready') throw new Error(readiness.message);
+  process.env.COCKPIT_ANALYZER_IMAGE = readiness.image;
+  const server = app.listen(PORT);
+  await once(server, 'listening');
+  console.log(`Cockpit backend listening on http://localhost:${server.address().port}. Native analyzers are ready.`);
+  return server;
 }
 
+if (require.main === module) startBackend().catch(error => {
+  console.error(`Cockpit startup failed. ${error.message}`);
+  process.exitCode = 1;
+});
+
 module.exports = app;
+module.exports.startBackend = startBackend;

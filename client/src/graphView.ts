@@ -22,6 +22,7 @@ export interface ViewEdge {
   dependency?: GraphData['edges'][number]['kind'];
   evidence?: SourceRange[];
   additionalEvidence?: GraphData['edges'][number]['additionalEvidence'];
+  configurations?: string[];
 }
 
 export const EDGE_LIMIT = 260;
@@ -60,9 +61,8 @@ function index(nodes: ViewNode[], edges: ViewEdge[]) {
 export type GraphIndex = ReturnType<typeof index>;
 
 export function indexGraphs(data: GraphData) {
-  const cycles = new Set(data.analysis.cycles.flat());
-  const cycleEdges = new Set(data.analysis.cycles.flatMap(cycle =>
-    cycle.map((id, i) => edgeKey(id, cycle[(i + 1) % cycle.length]))));
+  const cycles = new Map<string, number>();
+  data.analysis.cycles.forEach((members, group) => members.forEach(id => cycles.set(id, group)));
   const symbols = new Map<string, SymbolUsageItem[]>();
   for (const item of data.symbolUsage) append(symbols, edgeKey(item.usedInFile, item.fromFile), item);
   const files = index(data.nodes.map(node => ({
@@ -71,8 +71,9 @@ export function indexGraphs(data: GraphData) {
     package: node.kind === 'package', language: node.language,
   })), data.edges.map(edge => {
     const id = edgeKey(edge.from, edge.to);
-    return { id, source: edge.from, target: edge.to, cycle: cycleEdges.has(id), symbols: symbols.get(id) || [],
-      evidence: edge.evidence, dependency: edge.kind, additionalEvidence: edge.additionalEvidence };
+    const group = cycles.get(edge.from);
+    return { id, source: edge.from, target: edge.to, cycle: group !== undefined && group === cycles.get(edge.to), symbols: symbols.get(id) || [],
+      evidence: edge.evidence, dependency: edge.kind, additionalEvidence: edge.additionalEvidence, configurations: edge.configurations };
   }));
 
   const functionsByFile = new Map<string, string[]>();
@@ -110,7 +111,12 @@ export function indexGraphs(data: GraphData) {
   }
   const moduleCallsByFile = new Map<string, FunctionGraph['moduleCalls']>();
   for (const call of data.functionGraph?.moduleCalls ?? []) append(moduleCallsByFile, call.at.file, call);
-  return { files, functions, functionsByFile, unresolvedByCaller, callsByFilePair, moduleCallsByFile };
+  const dependencyIssuesByFile = new Map<string, NonNullable<GraphData['dependencyIssues']>>();
+  for (const issue of data.dependencyIssues ?? []) append(dependencyIssuesByFile, issue.at.file, issue);
+  const externalImportsByFile = new Map<string, NonNullable<GraphData['externalImports']>>();
+  for (const imported of data.externalImports ?? []) append(externalImportsByFile, imported.at.file, imported);
+  return { files, functions, functionsByFile, unresolvedByCaller, callsByFilePair, moduleCallsByFile,
+    dependencyIssuesByFile, externalImportsByFile };
 }
 
 export function incident(index: GraphIndex, id: string) {

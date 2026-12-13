@@ -1,4 +1,6 @@
 import * as path from 'path';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as assert from 'assert';
 import { buildDependencyGraph } from '../src';
 
@@ -65,11 +67,28 @@ function runTests() {
   const relativeEdge = graph.edges.find(e => e.from === 'src/utils/a.ts' && e.to === 'src/helpers/helper.ts');
   assert.ok(relativeEdge, 'Should resolve relative import ../helpers/helper in src/utils/a.ts');
 
-  // 8. Verify dynamic import was skipped without error
+  // 8. A literal dynamic import supplies the exact dependency site.
   const dynEdge = graph.edges.find(e => e.from === 'src/index.ts' && e.to === 'src/dynamicTarget.ts');
-  assert.strictEqual(dynEdge, undefined, 'Dynamic import should be skipped for v1');
+  assert.equal(dynEdge?.kind, 'import');
+  assert.equal(dynEdge.evidence?.length, 1);
+  assert.equal(dynEdge.evidence[0].file, 'src/index.ts');
 
   console.log('\nAll assertions passed successfully! ✓');
 }
 
 runTests();
+
+const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-config-boundary-'));
+try {
+  const root = path.join(temporary, 'project');
+  fs.mkdirSync(root);
+  fs.writeFileSync(path.join(temporary, 'outside.json'), JSON.stringify({
+    compilerOptions: { baseUrl: './project', paths: { alias: ['./leaf'] } }
+  }));
+  fs.writeFileSync(path.join(root, 'tsconfig.json'), JSON.stringify({ extends: '../outside.json' }));
+  fs.writeFileSync(path.join(root, 'main.ts'), 'import { leaf } from "alias"; leaf();');
+  fs.writeFileSync(path.join(root, 'leaf.ts'), 'export function leaf() {}');
+  assert.deepEqual(buildDependencyGraph(root).edges, []);
+} finally {
+  fs.rmSync(temporary, { recursive: true, force: true });
+}

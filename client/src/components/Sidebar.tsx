@@ -1,7 +1,14 @@
+import { useRef } from 'react';
 import type { InputMode, View } from '../types';
 import type { ViewNode } from '../graphView';
+import type { Theme } from '../theme';
+import SunIcon, { type SunIconHandle } from './icons/SunIcon';
+import MoonIcon, { type MoonIconHandle } from './icons/MoonIcon';
 
 interface Props {
+  theme: Theme;
+  onToggleTheme: () => void;
+  onSelectTheme?: (theme: Theme) => void;
   inputMode: InputMode;
   loading: boolean;
   onInputMode: (mode: InputMode) => void;
@@ -20,18 +27,36 @@ interface Props {
   onZoomIn: () => void;
   onZoomOut: () => void;
   onFit: () => void;
+  onResetLayout: () => void;
+  hasGraph: boolean;
+  onOpenExport: () => void;
+  hideTests: boolean;
+  onToggleHideTests: () => void;
 }
 
 export default function Sidebar({
-  inputMode, loading, onInputMode, onAnalyze, onFolder, view, onView,
-  search, onSearch, results, moreResults, onFocus, cycles, cycle, onCycle,
-  onZoomIn, onZoomOut, onFit,
+  theme, onToggleTheme, onSelectTheme, inputMode, loading, onInputMode, onAnalyze, onFolder,
+  view, onView, search, onSearch, results, moreResults, onFocus,
+  cycles, cycle, onCycle, onZoomIn, onZoomOut, onFit, onResetLayout,
+  hasGraph, onOpenExport, hideTests, onToggleHideTests,
 }: Props) {
+  const sunRef = useRef<SunIconHandle>(null);
+  const moonRef = useRef<MoonIconHandle>(null);
+
+  const handleSetTheme = (nextTheme: Theme) => {
+    if (onSelectTheme) {
+      onSelectTheme(nextTheme);
+    } else if (nextTheme !== theme) {
+      onToggleTheme();
+    }
+  };
+
   return (
     <aside className="explorer-sidebar" aria-label="Repository and graph navigation">
       <div className="sidebar-header">
         <img src="/cockpit.svg" alt="Cockpit" className="sidebar-logo" />
       </div>
+
       <div className="source-controls">
         <div className="source-body">
           <div className="segmented" aria-label="Source type">
@@ -58,20 +83,43 @@ export default function Sidebar({
           <button type="button" aria-pressed={view === 'files'} onClick={() => onView('files')}>Files</button>
           <button type="button" aria-pressed={view === 'functions'} onClick={() => onView('functions')}>Functions</button>
         </div>
-        <label className="field-label" htmlFor="node-search-input">
-          {view === 'files' ? 'Search files' : 'Search functions'}
-        </label>
+
+        <div className="search-label-row">
+          <label className="field-label" htmlFor="node-search-input">
+            {view === 'files' ? 'Search files' : 'Search functions'}
+          </label>
+          <span className="shortcut-hint" aria-hidden="true">/</span>
+        </div>
         <div className="search-input">
-          <input id="node-search-input" type="search" value={search} onChange={event => onSearch(event.target.value)}
-            placeholder={view === 'files' ? 'Filename or path' : 'Name, scope or path'}
+          <input
+            id="node-search-input"
+            type="search"
+            value={search}
+            onChange={event => onSearch(event.target.value)}
+            placeholder={view === 'files' ? 'Filename or path (/)' : 'Name, scope or path (/)'}
+            title="Search (/ to focus)"
             onKeyDown={event => {
               if (event.key === 'Enter' && results[0]) onFocus(results[0].id);
               if (event.key === 'Escape' && search) {
                 event.stopPropagation();
                 onSearch('');
               }
-            }} />
+            }}
+          />
         </div>
+
+        <div className="filter-controls-row">
+          <button
+            type="button"
+            className="quiet-button test-filter-button"
+            aria-pressed={hideTests}
+            onClick={onToggleHideTests}
+            title={hideTests ? 'Show test files' : 'Hide test files'}
+          >
+            {hideTests ? 'Show test files' : 'Hide test files'}
+          </button>
+        </div>
+
         {view === 'files' && cycles.length > 0 && (
           <div className="cycle-filter">
             <label className="field-label" htmlFor="cycle-select-filter">Circular dependencies</label>
@@ -81,12 +129,54 @@ export default function Sidebar({
             </select>
           </div>
         )}
+
         <div className="sidebar-canvas-tools" aria-label="Graph controls">
           <button type="button" className="quiet-button" aria-label="Zoom in" title="Zoom in" onClick={onZoomIn}>+</button>
           <button type="button" className="quiet-button" aria-label="Zoom out" title="Zoom out" onClick={onZoomOut}>−</button>
-          <button type="button" className="quiet-button" title="Fit visible graph" onClick={onFit}>Fit</button>
+          <button type="button" className="quiet-button" title="Fit visible graph (F)" onClick={onFit}>Fit</button>
+          <button type="button" className="quiet-button" title="Reset layout" onClick={onResetLayout}>Reset</button>
+        </div>
+
+        <div className="sidebar-export-row">
+          <button
+            type="button"
+            className="quiet-button export-button"
+            disabled={!hasGraph || loading}
+            onClick={onOpenExport}
+            title="Export graph as SVG or PNG"
+          >
+            Export…
+          </button>
+        </div>
+
+        <div className="theme-toggle-row">
+          <div className="segmented theme-toggle-segmented" aria-label="Theme mode">
+            <button
+              type="button"
+              aria-pressed={theme === 'light'}
+              onClick={() => handleSetTheme('light')}
+              aria-label="Light mode (Switch to light theme)"
+              title="Light mode"
+              onMouseEnter={() => sunRef.current?.startAnimation()}
+              onMouseLeave={() => sunRef.current?.stopAnimation()}
+            >
+              <SunIcon ref={sunRef} size={20} />
+            </button>
+            <button
+              type="button"
+              aria-pressed={theme === 'dark'}
+              onClick={() => handleSetTheme('dark')}
+              aria-label="Dark mode (Switch to dark theme)"
+              title="Dark mode"
+              onMouseEnter={() => moonRef.current?.startAnimation()}
+              onMouseLeave={() => moonRef.current?.stopAnimation()}
+            >
+              <MoonIcon ref={moonRef} size={20} />
+            </button>
+          </div>
         </div>
       </div>
+
       {search.trim() && (
         <div className="search-results" aria-label="Search results">
           {results.length ? (

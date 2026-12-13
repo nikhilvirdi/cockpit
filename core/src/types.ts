@@ -1,3 +1,5 @@
+import type { AnalysisExclusion } from './exclusions';
+
 export type Language = 'javascript' | 'typescript' | 'python' | 'go' | 'java' | 'c' | 'cpp';
 export type IndexedLanguage = Exclude<Language, 'javascript' | 'typescript'>;
 
@@ -18,11 +20,28 @@ export interface GraphEdge {
   evidence?: SourceRange[];
   /** Additional evidence categories for the same directed dependency. */
   additionalEvidence?: Partial<Record<DependencyKind, SourceRange[]>>;
+  /** Repository-relative build configuration files that informed this dependency. */
+  configurations?: string[];
 }
 
 export interface DependencyGraph {
   nodes: GraphNode[];
   edges: GraphEdge[];
+  dependencyIssues?: DependencyIssue[];
+  externalImports?: ExternalImport[];
+}
+
+export interface ExternalImport {
+  at: SourceRange;
+  specifier: string;
+  packageName: string;
+}
+
+export interface DependencyIssue {
+  at: SourceRange;
+  kind: 'import' | 'include';
+  specifier?: string;
+  reason: string;
 }
 
 export interface GraphEngineOptions {
@@ -30,6 +49,7 @@ export interface GraphEngineOptions {
 }
 
 export interface AnalysisResult {
+  /** Each entry contains all members of a cyclic strongly connected component. */
   cycles: string[][];
 }
 
@@ -41,6 +61,8 @@ export interface SymbolUsageItem {
   line: number;
   typeOnly: boolean;
   note?: string;
+  at?: SourceRange;
+  declaration?: SourceRange;
 }
 
 /** Zero-based UTF-16 line/column pairs, with an exclusive end. */
@@ -51,6 +73,12 @@ export interface SourceRange {
   endLine: number;
   endColumn: number;
 }
+
+export function sourceRangeKey(range: SourceRange): string {
+  return JSON.stringify([range.file, range.startLine, range.startColumn, range.endLine, range.endColumn]);
+}
+
+export type AnalysisSource = { kind: 'github'; url: string; commit: string } | { kind: 'upload' };
 
 export interface CallableNode {
   id: string;
@@ -99,6 +127,9 @@ export interface AnalyzedGraph extends DependencyGraph {
   symbolUsage: SymbolUsageItem[];
   functionGraph: FunctionGraph;
   languageCoverage?: LanguageCoverage[];
+  source?: AnalysisSource;
+  sourceExcerpts?: Record<string, string>;
+  exclusions?: AnalysisExclusion[];
 }
 
 export interface LanguageCoverage {
@@ -111,6 +142,5 @@ export interface LanguageCoverage {
 
 export interface AnalysisOptions {
   rootDir?: string;
-  maxCycles?: number;
 }
 

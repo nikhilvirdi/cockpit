@@ -19,14 +19,16 @@ import (
 )
 
 type result struct {
-	Version      int      `json:"version"`
-	Tool         string   `json:"tool"`
-	Files        [][]any  `json:"files"`
-	Callables    [][]any  `json:"callables"`
-	Packages     [][]any  `json:"packages"`
-	Dependencies [][]any  `json:"dependencies"`
-	Calls        [][]any  `json:"calls"`
-	Diagnostics  []string `json:"diagnostics"`
+	Version          int      `json:"version"`
+	Tool             string   `json:"tool"`
+	Files            [][]any  `json:"files"`
+	Callables        [][]any  `json:"callables"`
+	Packages         [][]any  `json:"packages"`
+	Dependencies     [][]any  `json:"dependencies"`
+	DependencyIssues [][]any  `json:"dependencyIssues"`
+	ExternalImports  [][]any  `json:"externalImports"`
+	Calls            [][]any  `json:"calls"`
+	Diagnostics      []string `json:"diagnostics"`
 }
 
 func main() {
@@ -38,6 +40,39 @@ func main() {
 		os.Exit(1)
 	}
 	out := result{Version: 1, Tool: "go/packages v0.52.0"}
+	requirements := map[string][]string{}
+	declaredModules := func(filename string) []string {
+		if names, known := requirements[filename]; known {
+			return names
+		}
+		var names []string
+		defer func() { requirements[filename] = names }()
+		info, err := os.Stat(filename)
+		if err != nil || info.Size() > 1024*1024 {
+			return nil
+		}
+		data, err := os.ReadFile(filename)
+		if err != nil {
+			return nil
+		}
+		file, err := modfile.Parse(filename, data, nil)
+		if err != nil {
+			return nil
+		}
+		local := map[string]bool{}
+		for _, replacement := range file.Replace {
+			if replacement.New.Version == "" {
+				local[replacement.Old.Path] = true
+			}
+		}
+		for _, required := range file.Require {
+			if !local[required.Mod.Path] {
+				names = append(names, required.Mod.Path)
+			}
+		}
+		sort.Slice(names, func(i, j int) bool { return len(names[i]) > len(names[j]) })
+		return names
+	}
 	relative := func(file string) string {
 		name, err := filepath.Rel(root, file)
 		if err != nil || name == ".." || strings.HasPrefix(name, ".."+string(filepath.Separator)) {
@@ -59,6 +94,7 @@ func main() {
 	}
 	directories := []string{}
 	workspaces := map[string]string{}
+	diagnostics := map[string]bool{}
 	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -90,6 +126,8 @@ func main() {
 						}
 					}
 				}
+			} else {
+				diagnostics["Go could not parse a workspace configuration."] = true
 			}
 		}
 		return nil
@@ -99,12 +137,24 @@ func main() {
 	}
 	sort.Strings(directories)
 	seen := map[string]bool{}
-	diagnostics := map[string]bool{}
+	workPatterns := map[string][]string{}
+	for _, directory := range directories {
+		if work := workspaces[directory]; work != "" {
+			workPatterns[work] = append(workPatterns[work], filepath.ToSlash(directory)+"/...")
+		}
+	}
+	loadedWorkspaces := map[string]bool{}
 	for _, directory := range directories {
 		env := append(os.Environ(), "GOPROXY=off", "GOSUMDB=off", "GOVCS=*:off", "GOTOOLCHAIN=local", "GOENV=off",
 			"CGO_ENABLED=0", "GOPACKAGESDRIVER=off", "GOFLAGS=-mod=readonly")
+		patterns := []string{"./..."}
 		if work := workspaces[directory]; work != "" {
+			if loadedWorkspaces[work] {
+				continue
+			}
+			loadedWorkspaces[work] = true
 			env = append(env, "GOWORK="+work)
+			patterns = workPatterns[work]
 		} else {
 			env = append(env, "GOWORK=off")
 		}
@@ -113,7 +163,7 @@ func main() {
 				tree, err := parser.ParseFile(files, filename, src, parser.SkipObjectResolution)
 				return tree, err
 			}}
-		loaded, err := packages.Load(cfg, "./...")
+		loaded, err := packages.Load(cfg, patterns...)
 		if err != nil || len(loaded) == 0 {
 			diagnostics["Go could not load a module or workspace with the installed offline toolchain."] = true
 			continue
@@ -185,6 +235,17 @@ func main() {
 			}
 			sort.Strings(packageFiles)
 			out.Packages = append(out.Packages, []any{id, pkg.PkgPath, packageFiles})
+			configuration := workspaces[directory]
+			moduleFile := ""
+			if pkg.Module != nil {
+				moduleFile = pkg.Module.GoMod
+				if pkg.Module.Replace != nil && pkg.Module.Replace.GoMod != "" {
+					moduleFile = pkg.Module.Replace.GoMod
+				}
+			}
+			if configuration == "" && pkg.Module != nil {
+				configuration = moduleFile
+			}
 			for _, tree := range pkg.Syntax {
 				file := relative(fset.PositionFor(tree.Pos(), false).Filename)
 				if file == "" {
@@ -193,8 +254,32 @@ func main() {
 				out.Files = append(out.Files, []any{file, "go"})
 				for _, spec := range tree.Imports {
 					name, _ := strconv.Unquote(spec.Path.Value)
-					if target := pkgIDs[pkg.Imports[name]]; target != "" {
-						out.Dependencies = append(out.Dependencies, []any{location(spec.Pos(), spec.End()), target, "package"})
+					dependency := pkg.Imports[name]
+					if target := pkgIDs[dependency]; target != "" {
+						out.Dependencies = append(out.Dependencies, []any{location(spec.Pos(), spec.End()), target, "package", relative(configuration)})
+					} else if name != "" && name != "C" {
+						missing := dependency == nil || (len(dependency.GoFiles) == 0 && len(dependency.Errors) > 0)
+						packageName := ""
+						if dependency != nil && dependency.Module != nil {
+							if relative(dependency.Module.Dir) == "" && (dependency.Module.Replace == nil || dependency.Module.Replace.Version != "") {
+								packageName = dependency.Module.Path
+							}
+						} else if missing && relative(moduleFile) != "" {
+							for _, module := range declaredModules(moduleFile) {
+								if name == module || strings.HasPrefix(name, module+"/") {
+									packageName = module
+									break
+								}
+							}
+						}
+						at := location(spec.Pos(), spec.End())
+						if packageName != "" {
+							out.ExternalImports = append(out.ExternalImports, []any{at, name, packageName})
+						}
+						if missing {
+							out.DependencyIssues = append(out.DependencyIssues, []any{at, name, "import",
+								"Go could not load this package with the available module configuration and offline dependencies."})
+						}
 					}
 				}
 				for _, declaration := range tree.Decls {

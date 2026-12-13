@@ -1,44 +1,15 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import cytoscape from 'cytoscape';
-import type { Core, ElementDefinition, EventObject, Position, StylesheetJson } from 'cytoscape';
+import type { Core, EventObject, Position } from 'cytoscape';
 import type { RefObject } from 'react';
 import type { Selection } from '../types';
 import type { ViewEdge, ViewNode } from '../graphView';
-import { basename } from '../graphView';
+import { location } from '../graphView';
 import { layoutGraph } from '../graphLayout';
+import { edgeId, graphElements, nodeId } from '../graphElements';
+import { getGraphStyles, type Theme } from '../theme.ts';
 
-const nodeWidth = 174;
-const nodeHeight = 54;
 const padding = 28;
-
-const styles: StylesheetJson = [
-  { selector: 'node', style: {
-    label: 'data(label)', shape: 'round-rectangle', width: nodeWidth, height: nodeHeight,
-    'background-color': '#161616', 'border-width': 1, 'border-color': '#555555',
-    color: '#f0f0f0', 'font-family': 'Nunito, sans-serif', 'font-size': 19.5,
-    'text-valign': 'center', 'text-halign': 'center', 'text-wrap': 'wrap',
-    'text-max-width': (nodeWidth - 16) + 'px', 'text-overflow-wrap': 'anywhere',
-  } },
-  { selector: 'edge', style: {
-    width: 1.5, 'line-color': '#aaaab1', 'target-arrow-color': '#aaaab1',
-    'target-arrow-shape': 'triangle', 'curve-style': 'bezier', 'arrow-scale': 1.2,
-    'loop-direction': '0deg', 'loop-sweep': '64deg',
-  } },
-  { selector: 'edge[?loop]', style: { 'control-point-step-size': 70 } },
-  { selector: 'edge.symbol-edge', style: { 'line-color': '#58a6ff', 'target-arrow-color': '#58a6ff' } },
-  { selector: 'edge.type-edge', style: { 'line-style': 'dashed' } },
-  { selector: 'node.dependency', style: { 'border-color': '#58a6ff', 'border-width': 2 } },
-  { selector: 'node.dependent', style: { 'border-color': '#e2ab60', 'border-width': 2 } },
-  { selector: 'node.dependent.dependency', style: { 'border-color': '#b39bfb', 'border-width': 2 } },
-  { selector: 'edge.dependency', style: { 'line-color': '#58a6ff', 'target-arrow-color': '#58a6ff', width: 2.2 } },
-  { selector: 'edge.dependent', style: { 'line-color': '#e2ab60', 'target-arrow-color': '#e2ab60', width: 2.2 } },
-  { selector: 'node.cycle', style: { 'border-color': '#f85149', 'border-width': 2 } },
-  { selector: 'edge.cycle', style: { 'line-color': '#f85149', 'target-arrow-color': '#f85149', 'line-style': 'dashed' } },
-  { selector: 'node.active, node.hover', style: { 'background-color': '#272b31', 'border-width': 3 } },
-  { selector: 'node.active', style: { 'underlay-color': '#eeeeee', 'underlay-opacity': 0.75, 'underlay-padding': 4, 'underlay-shape': 'round-rectangle' } },
-  { selector: 'edge.active, edge.hover', style: { width: 3.5, 'z-index': 10 } },
-  { selector: '.dimmed', style: { opacity: 0.24 } },
-];
 
 interface Props {
   cyRef: RefObject<Core | null>;
@@ -46,31 +17,15 @@ interface Props {
   edges: ViewEdge[];
   selection: Selection;
   viewKey: string;
+  theme: Theme;
+  resetTrigger?: number;
   onSelect: (selection: Selection) => void;
 }
 
-const nodeId = (id: string) => 'node:' + id;
-const edgeId = (id: string) => 'edge:' + id;
 type Viewport = { zoom: number; pan: Position; ids: Set<string> };
 
 function sameElements(left: Set<string>, right: Set<string>) {
   return left.size === right.size && [...left].every(id => right.has(id));
-}
-
-function label(node: ViewNode) {
-  if (!node.callable) {
-    return node.label.length > 24 ? node.label.slice(0, 10) + '…' + node.label.slice(-12) : node.label;
-  }
-  const fnName = node.label.length > 13 ? node.label.slice(0, 6) + '…' + node.label.slice(-6) : node.label;
-  const file = node.context ?? basename(node.file);
-  const line = node.callable.declaration;
-  const lineStr = line ? ':' + (line.startLine + 1) : '';
-  let filePart = file + lineStr;
-  if (filePart.length > 13) {
-    filePart = file.slice(0, 5) + '…' + file.slice(-4) + lineStr;
-    if (filePart.length > 13) filePart = filePart.slice(0, 5) + '…' + filePart.slice(-6);
-  }
-  return fnName + '\n' + filePart;
 }
 
 function highlight(cy: Core, selection: Selection, center = true) {
@@ -106,7 +61,9 @@ function fit(cy: Core) {
   if (cy.zoom() > 1.15) cy.zoom({ level: 1.15, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
 }
 
-export default function GraphCanvas({ cyRef, nodes, edges, selection, viewKey, onSelect }: Props) {
+export default function GraphCanvas({
+  cyRef, nodes, edges, selection, viewKey, theme, resetTrigger, onSelect,
+}: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const drawn = useRef({ viewKey: '', ids: new Set<string>(), pending: false });
   const viewports = useRef(new Map<string, Viewport>());
@@ -114,9 +71,32 @@ export default function GraphCanvas({ cyRef, nodes, edges, selection, viewKey, o
   const manualPositions = useRef(new Map<string, Position>());
   const lastRevision = useRef('');
   const [status, setStatus] = useState('');
+  const [relayoutCount, setRelayoutCount] = useState(0);
+  const [tooltip, setTooltip] = useState<{ node: ViewNode; x: number; y: number } | null>(null);
+
+  const nodeMap = useMemo(() => new Map(nodes.map(n => [n.id, n])), [nodes]);
+  const nodeMapRef = useRef(nodeMap);
+  useEffect(() => { nodeMapRef.current = nodeMap; }, [nodeMap]);
+
+  const themeRef = useRef(theme);
+  useEffect(() => { themeRef.current = theme; }, [theme]);
+
   const choose = useEffectEvent(onSelect);
   const highlightSelection = useEffectEvent((cy: Core, center: boolean) => highlight(cy, selection, center));
 
+  // Reset layout trigger
+  const lastResetRef = useRef(resetTrigger);
+  useEffect(() => {
+    if (resetTrigger !== undefined && lastResetRef.current !== resetTrigger) {
+      lastResetRef.current = resetTrigger;
+      manualPositions.current.clear();
+      savedPositions.current.delete(viewKey);
+      drawn.current = { viewKey: '', ids: new Set(), pending: false };
+      setRelayoutCount(c => c + 1);
+    }
+  }, [resetTrigger, viewKey]);
+
+  // Cy instance init
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -125,40 +105,76 @@ export default function GraphCanvas({ cyRef, nodes, edges, selection, viewKey, o
     const manualPosMap = manualPositions.current;
     let cy: Core;
     try {
-      cy = cytoscape({ container, style: styles, layout: { name: 'preset' }, minZoom: 0.035, maxZoom: 3,
-        autoungrabify: false, autounselectify: true, boxSelectionEnabled: false });
+      cy = cytoscape({
+        container,
+        style: getGraphStyles(themeRef.current),
+        layout: { name: 'preset' },
+        minZoom: 0.035,
+        maxZoom: 3,
+        autoungrabify: false,
+        autounselectify: true,
+        boxSelectionEnabled: false,
+      });
     } catch (error) {
       queueMicrotask(() => setStatus('The graph renderer could not start. Use search and the inspector to explore.'));
       console.error('Cockpit renderer initialization failed', error);
       return;
     }
     cyRef.current = cy;
+
     const tap = (event: EventObject) => {
+      setTooltip(null);
       if (event.target === cy) choose(null);
       else choose({ kind: event.target.isNode() ? 'node' : 'edge', id: event.target.data('canonicalId') });
     };
+
     const mouseOver = (event: EventObject) => {
       event.target.addClass('hover');
       container.style.cursor = event.target.isNode() ? 'grab' : 'pointer';
+      if (event.target.isNode()) {
+        const id = event.target.data('canonicalId');
+        const node = nodeMapRef.current.get(id);
+        if (node) {
+          const bb = event.target.renderedBoundingBox();
+          setTooltip({
+            node,
+            x: bb.x1 + bb.w / 2,
+            y: bb.y1,
+          });
+        }
+      }
     };
+
     const mouseOut = (event: EventObject) => {
       event.target.removeClass('hover');
       container.style.cursor = '';
+      if (event.target.isNode()) {
+        setTooltip(null);
+      }
     };
+
     const grab = (event: EventObject) => {
+      setTooltip(null);
       container.style.cursor = 'grabbing';
       event.target.connectedEdges().removeStyle('curve-style edge-distances segment-weights segment-distances');
     };
+
     const drag = (event: EventObject) => {
+      setTooltip(null);
       manualPositions.current.set(event.target.id(), { ...event.target.position() });
     };
+
     const dragFree = (event: EventObject) => {
       container.style.cursor = event.target.isNode() ? 'grab' : '';
       manualPositions.current.set(event.target.id(), { ...event.target.position() });
     };
+
     const free = (event: EventObject) => {
       container.style.cursor = event.target.isNode() ? 'grab' : '';
     };
+
+    const dismissTooltip = () => setTooltip(null);
+
     cy.on('tap', tap);
     cy.on('mouseover', 'node, edge', mouseOver);
     cy.on('mouseout', 'node, edge', mouseOut);
@@ -166,6 +182,9 @@ export default function GraphCanvas({ cyRef, nodes, edges, selection, viewKey, o
     cy.on('drag', 'node', drag);
     cy.on('dragfree', 'node', dragFree);
     cy.on('free', 'node', free);
+    cy.on('pan zoom', dismissTooltip);
+    container.addEventListener('mouseleave', dismissTooltip);
+
     const resize = new ResizeObserver(() => {
       const width = cy.width(), height = cy.height();
       cy.resize();
@@ -175,6 +194,7 @@ export default function GraphCanvas({ cyRef, nodes, edges, selection, viewKey, o
       }
     });
     resize.observe(container);
+
     return () => {
       resize.disconnect();
       cy.off('tap', tap);
@@ -184,6 +204,8 @@ export default function GraphCanvas({ cyRef, nodes, edges, selection, viewKey, o
       cy.off('drag', 'node', drag);
       cy.off('dragfree', 'node', dragFree);
       cy.off('free', 'node', free);
+      cy.off('pan zoom', dismissTooltip);
+      container.removeEventListener('mouseleave', dismissTooltip);
       cy.destroy();
       cyRef.current = null;
       drawn.current = { viewKey: '', ids: new Set(), pending: false };
@@ -193,6 +215,14 @@ export default function GraphCanvas({ cyRef, nodes, edges, selection, viewKey, o
     };
   }, [cyRef]);
 
+  // Update styles on theme change
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy || cy.destroyed()) return;
+    cy.style(getGraphStyles(theme)).update();
+  }, [cyRef, theme]);
+
+  // Main layout effect
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy) return;
@@ -216,20 +246,7 @@ export default function GraphCanvas({ cyRef, nodes, edges, selection, viewKey, o
         manualPositions.current.clear();
       }
     }
-    const definitions: ElementDefinition[] = [
-      ...nodes.map(node => ({
-        group: 'nodes' as const, data: { id: nodeId(node.id), canonicalId: node.id, label: label(node) },
-        classes: node.cycle ? 'cycle' : '',
-      })),
-      ...edges.map(edge => ({
-        group: 'edges' as const, data: {
-          id: edgeId(edge.id), canonicalId: edge.id, source: nodeId(edge.source), target: nodeId(edge.target),
-          loop: edge.source === edge.target,
-        },
-        classes: edge.cycle ? 'cycle' : edge.symbols?.some(item => !item.typeOnly) ? 'symbol-edge'
-          : edge.symbols?.length ? 'type-edge' : '',
-      })),
-    ];
+    const definitions = graphElements(nodes, edges, nodeMapRef.current, themeRef.current);
     const ids = new Set(definitions.map(element => element.data.id!));
     if (!previous.pending && sameView && sameElements(ids, previous.ids)) return;
 
@@ -309,7 +326,7 @@ export default function GraphCanvas({ cyRef, nodes, edges, selection, viewKey, o
       const saved = !sameView && viewports.current.get(viewKey);
       const restored = saved && sameElements(ids, saved.ids);
       if (restored) cy.viewport({ zoom: saved.zoom, pan: saved.pan });
-      else if (!sameView || !anchor || !cy.getElementById(anchorId).length) fit(cy);
+      else if (!sameView || !anchor || !cy.getElementById(anchorId).length || relayoutCount > 0) fit(cy);
       highlightSelection(cy, !restored);
       setStatus('');
     }).catch(error => {
@@ -328,7 +345,7 @@ export default function GraphCanvas({ cyRef, nodes, edges, selection, viewKey, o
     });
 
     return () => controller.abort();
-  }, [cyRef, edges, nodes, viewKey]);
+  }, [cyRef, edges, nodes, viewKey, relayoutCount]);
 
   useEffect(() => {
     const cy = cyRef.current;
@@ -339,6 +356,22 @@ export default function GraphCanvas({ cyRef, nodes, edges, selection, viewKey, o
     <div className="graph-canvas-container">
       <div ref={containerRef} className="graph-surface" aria-hidden="true" />
       {status && <span className="layout-status" role="status">{status}</span>}
+      {tooltip && (
+        <div
+          className="node-hover-tooltip"
+          role="tooltip"
+          style={{
+            left: Math.max(140, tooltip.x),
+            top: tooltip.y - 8,
+          }}
+        >
+          <div className="tooltip-title">{tooltip.node.callable?.qualifiedName || tooltip.node.label}</div>
+          <div className="tooltip-path">{tooltip.node.callable ? tooltip.node.file : tooltip.node.detail}</div>
+          {tooltip.node.callable?.declaration && (
+            <div className="tooltip-loc">{location(tooltip.node.callable.declaration)}</div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

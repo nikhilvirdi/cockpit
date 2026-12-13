@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { analyzeWorkspace } from '../src';
+import { analyzeWorkspace, NativeAnalysisError } from '../src';
 
 export async function testNative() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-json-'));
@@ -32,8 +32,45 @@ export async function testNative() {
     const missing = await analyzeWorkspace(root);
     assert.match(missing.languageCoverage![0].diagnostics.join(' '), /native analyzer image/);
     const invalid = await analyzeWorkspace(root, { analyzeNative: async () => ({ ...output, bytes: Buffer.from('{') }) });
-    assert.match(invalid.languageCoverage![0].diagnostics.join(' '), /invalid or incompatible/);
+    assert.match(invalid.languageCoverage![0].diagnostics.join(' '), /invalid JSON/);
     await assert.rejects(analyzeWorkspace(root, { signal: AbortSignal.abort() }), { name: 'AbortError' });
+    fs.writeFileSync(path.join(root, 'source.py'), content);
+    const withSignatures = JSON.parse(output.bytes.toString());
+    const firstSignature = ['source.py', 0, 0, 0, 8];
+    const secondSignature = ['source.py', 0, 0, 0, 10];
+    withSignatures.calls = [
+      [site, caller, leaf, 'call', null, null, secondSignature],
+      [site, caller, leaf, 'call', null, null, firstSignature],
+      [site, caller, leaf, 'call', null, null, secondSignature],
+    ];
+    const distinct = await analyzeWorkspace(root, { analyzeNative: async () => ({
+      ...output, bytes: Buffer.from(JSON.stringify(withSignatures))
+    }) });
+    assert.equal(distinct.functionGraph.edges.length, 1);
+    assert.deepEqual(distinct.functionGraph.edges[0].sites.map(item => item.signature?.endColumn), [8, 10]);
+
+    const empty = JSON.parse(output.bytes.toString());
+    empty.calls = [];
+    const analyzed = await analyzeWorkspace(root, { analyzeNative: async () => ({ ...output, bytes: Buffer.from(JSON.stringify(empty)) }) });
+    assert.equal(analyzed.languageCoverage![0].status, 'partial');
+    assert.match(analyzed.languageCoverage![0].diagnostics.join(' '), /without finding confirmed relationships/);
+    fs.writeFileSync(path.join(root, 'main.go'), 'package main\n');
+    fs.writeFileSync(path.join(root, 'leaf.ts'), 'export function leaf() {}\n');
+    fs.writeFileSync(path.join(root, 'main.ts'), 'import { leaf } from "./leaf"; export function run() { leaf(); }\n');
+    const mixed = await analyzeWorkspace(root, { analyzeNative: async (_, language) => {
+      if (language === 'go') throw new NativeAnalysisError('analyzer_timeout', 'The isolated Go analyzer timed out.');
+      return output;
+    } });
+    assert.equal(mixed.languageCoverage!.find(row => row.language === 'go')?.status, 'unavailable');
+    assert.match(mixed.languageCoverage!.find(row => row.language === 'go')!.diagnostics[0], /timed out/);
+    assert.equal(mixed.functionGraph.edges.length, 2);
+    assert.ok(mixed.edges.some(edge => edge.from === 'main.ts' && edge.to === 'leaf.ts'));
+    for (const oldResult of [{ ...empty, version: 99 }, { ...empty, tool: 'old' }]) {
+      const versionMismatch = await analyzeWorkspace(root, { analyzeNative: async () => ({
+        ...output, bytes: Buffer.from(JSON.stringify(oldResult))
+      }) });
+      assert.match(versionMismatch.languageCoverage!.find(row => row.language === 'python')!.diagnostics[0], /version is incompatible/);
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

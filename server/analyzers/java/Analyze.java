@@ -11,16 +11,24 @@ import com.github.javaparser.symbolsolver.resolution.typesolvers.*;
 import com.google.gson.Gson;
 import java.nio.file.*;
 import java.util.*;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilderFactory;
+import org.w3c.dom.Element;
+import org.xml.sax.helpers.DefaultHandler;
 
 public final class Analyze {
     private final Path root;
     private final List<List<?>> files = new ArrayList<>(), callables = new ArrayList<>(),
-        dependencies = new ArrayList<>(), calls = new ArrayList<>();
+        dependencies = new ArrayList<>(), dependencyIssues = new ArrayList<>(), externalImports = new ArrayList<>(), calls = new ArrayList<>();
     private final Set<String> diagnostics = new TreeSet<>();
     private final Map<String, List<List<?>>> methods = new HashMap<>();
+    private final Map<Node, List<?>> declarationLocations = new IdentityHashMap<>();
     private final Set<String> ambiguousTypes = new HashSet<>();
-    private final CombinedTypeSolver solver = new CombinedTypeSolver(new ReflectionTypeSolver(true));
+    private final Map<String, String> sourceConfigurations = new HashMap<>();
+    private final ReflectionTypeSolver jdkTypes = new ReflectionTypeSolver(true);
+    private final CombinedTypeSolver solver = new CombinedTypeSolver(jdkTypes);
     private final long deadline = System.nanoTime() + java.time.Duration.ofSeconds(32).toNanos();
 
     Analyze(Path root) { this.root = root; }
@@ -33,6 +41,8 @@ public final class Analyze {
     }
 
     private List<?> location(Node node) {
+        List<?> indexed = declarationLocations.get(node);
+        if (indexed != null) return indexed;
         String file = relative(node);
         return file == null ? null : node.getRange().map(range -> List.of(file, range.begin.line - 1,
             range.begin.column - 1, range.end.line - 1, range.end.column)).orElse(null);
@@ -42,7 +52,7 @@ public final class Analyze {
         List<?> source = location(at);
         String supplier = relative(target);
         if (source != null && supplier != null && !source.get(0).equals(supplier) && !ambiguous(target)) {
-            dependencies.add(List.of(source, supplier, kind));
+            dependencies.add(List.of(source, supplier, kind, sourceConfigurations.getOrDefault(source.get(0), "")));
         }
     }
 
@@ -112,35 +122,45 @@ public final class Analyze {
             String target = imported.getNameAsString();
             if (imported.isStatic() && !imported.isAsterisk()) target = imported.getName().getQualifier().orElseThrow().asString();
             try {
-                solver.solveType(target).toAst().ifPresent(node -> dependency(imported, node, "import"));
+                var resolved = solver.solveType(target);
+                var declaration = resolved.toAst();
+                if (declaration.isPresent()) dependency(imported, declaration.get(), "import");
+                else if (!jdkTypes.tryToSolveType(target).isSolved() && !resolved.getPackageName().isEmpty()) {
+                    List<?> at = location(imported);
+                    if (at != null) externalImports.add(List.of(at, imported.getNameAsString(), resolved.getPackageName()));
+                }
             } catch (RuntimeException error) {
                 diagnostics.add("Some Java imports require additional source roots or classpath entries.");
+                List<?> at = location(imported);
+                if (at != null) dependencyIssues.add(List.of(at, imported.getNameAsString(), "import",
+                    "Java could not resolve this import from project source, JDK types, or the configured classpath."));
             }
         }
-        for (ClassOrInterfaceType type : unit.findAll(ClassOrInterfaceType.class)) {
+        var nodes = new Node.PreOrderIterator(unit);
+        while (nodes.hasNext()) {
             if (expired()) return;
+            var node = nodes.next();
             try {
-                var resolved = type.resolve();
-                if (resolved.isReferenceType()) resolved.asReferenceType().getTypeDeclaration()
-                    .flatMap(ResolvedReferenceTypeDeclaration::toAst).ifPresent(node -> dependency(type, node, "reference"));
+                switch (node) {
+                    case ClassOrInterfaceType type -> {
+                        var resolved = type.resolve();
+                        if (resolved.isReferenceType()) resolved.asReferenceType().getTypeDeclaration()
+                            .flatMap(ResolvedReferenceTypeDeclaration::toAst).ifPresent(target -> dependency(type, target, "reference"));
+                    }
+                    case MethodCallExpr call -> invocation(call, call.resolve(), call.getScope().filter(Expression::isSuperExpr).isPresent());
+                    case ObjectCreationExpr call -> invocation(call, call.resolve(), true);
+                    case ExplicitConstructorInvocationStmt call -> invocation(call, call.resolve(), true);
+                    default -> {}
+                }
             } catch (RuntimeException error) {
-                diagnostics.add("Some Java types require additional source roots or classpath entries.");
+                switch (node) {
+                    case ClassOrInterfaceType ignored -> diagnostics.add("Some Java types require additional source roots or classpath entries.");
+                    case MethodCallExpr call -> unresolved(call, "call");
+                    case ObjectCreationExpr call -> unresolved(call, "construct");
+                    case ExplicitConstructorInvocationStmt call -> unresolved(call, "construct");
+                    default -> {}
+                }
             }
-        }
-        for (MethodCallExpr call : unit.findAll(MethodCallExpr.class)) {
-            if (expired()) return;
-            try {
-                invocation(call, call.resolve(), call.getScope().filter(Expression::isSuperExpr).isPresent());
-            } catch (RuntimeException error) { unresolved(call, "call"); }
-        }
-        for (ObjectCreationExpr call : unit.findAll(ObjectCreationExpr.class)) {
-            if (expired()) return;
-            try { invocation(call, call.resolve(), true); }
-            catch (RuntimeException error) { unresolved(call, "construct"); }
-        }
-        for (ExplicitConstructorInvocationStmt call : unit.findAll(ExplicitConstructorInvocationStmt.class)) {
-            try { invocation(call, call.resolve(), true); }
-            catch (RuntimeException error) { unresolved(call, "construct"); }
         }
     }
 
@@ -150,9 +170,96 @@ public final class Analyze {
         return true;
     }
 
+    private record Build(Path file, List<Path> roots) {}
+
+    private static final Set<String> BUILD_FILES = Set.of("pom.xml", "build.gradle", "build.gradle.kts");
+    private static final Pattern GRADLE_SOURCE_DIR = Pattern.compile(
+        "(?m)^\\h*sourceSets\\.(main|test)\\.java\\.(srcDir|srcDirs|setSrcDirs)\\b\\h*(=)?\\h*([^\\r\\n]+)");
+    private static final Pattern GRADLE_PATH = Pattern.compile("(['\"])([^'\"]+)\\1");
+
+    private static Element child(Element parent, String name) {
+        if (parent == null) return null;
+        for (var item = parent.getFirstChild(); item != null; item = item.getNextSibling()) {
+            if (item instanceof Element element && name.equals(element.getLocalName())) return element;
+        }
+        return null;
+    }
+
+    private Path sourceRoot(Path metadata, String directory) {
+        Path module = metadata.getParent();
+        String literal = directory.strip().replace("${project.basedir}", module.toString()).replace("${basedir}", module.toString());
+        if (!literal.isEmpty() && !literal.contains("$") && !literal.contains("\\")) {
+            Path candidate = module.resolve(literal).normalize();
+            if (candidate.startsWith(module)) return candidate;
+        }
+        diagnostics.add("Java ignored an unsupported source directory in " + root.relativize(metadata) + ".");
+        return null;
+    }
+
+    private Build readBuild(Path metadata) {
+        Path module = metadata.getParent();
+        List<Path> main = new ArrayList<>(List.of(module.resolve("src/main/java")));
+        List<Path> test = new ArrayList<>(List.of(module.resolve("src/test/java")));
+        boolean configured = false;
+        try {
+            if (Files.size(metadata) > 1024 * 1024) {
+                diagnostics.add("Java build configuration exceeded the size limit: " + root.relativize(metadata) + ".");
+                return new Build(metadata, List.of());
+            }
+            if (metadata.getFileName().toString().equals("pom.xml")) {
+                var factory = DocumentBuilderFactory.newInstance();
+                factory.setNamespaceAware(true);
+                factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+                factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+                var parser = factory.newDocumentBuilder();
+                parser.setErrorHandler(new DefaultHandler());
+                Element build = child(parser.parse(metadata.toFile()).getDocumentElement(), "build");
+                for (String element : List.of("sourceDirectory", "testSourceDirectory")) {
+                    Element declared = child(build, element);
+                    if (declared == null) continue;
+                    Path directory = sourceRoot(metadata, declared.getTextContent());
+                    if (directory == null) continue;
+                    List<Path> roots = element.equals("sourceDirectory") ? main : test;
+                    roots.clear();
+                    roots.add(directory);
+                    configured = true;
+                }
+            } else {
+                // Read literal source directories only. Executing the Gradle DSL is outside this analyzer.
+                String script = Files.readString(metadata).replaceAll("(?s)/\\*.*?\\*/|'''.*?'''|\"\"\".*?\"\"\"", " ");
+                var matches = GRADLE_SOURCE_DIR.matcher(script);
+                while (matches.find()) {
+                    String arguments = matches.group(4).strip().replaceFirst(";\\h*$", "").strip();
+                    if (arguments.startsWith("(") && arguments.endsWith(")")) arguments = arguments.substring(1, arguments.length() - 1).strip();
+                    if (arguments.startsWith("listOf(") && arguments.endsWith(")")) arguments = arguments.substring(7, arguments.length() - 1);
+                    if (arguments.startsWith("[") && arguments.endsWith("]")) arguments = arguments.substring(1, arguments.length() - 1);
+                    List<Path> found = new ArrayList<>();
+                    for (String argument : arguments.split(",")) {
+                        var literal = GRADLE_PATH.matcher(argument.strip());
+                        if (!literal.matches()) { found.clear(); break; }
+                        Path directory = sourceRoot(metadata, literal.group(2));
+                        if (directory == null) { found.clear(); break; }
+                        found.add(directory);
+                    }
+                    if (found.isEmpty()) continue;
+                    List<Path> roots = "test".equals(matches.group(1)) ? test : main;
+                    if (matches.group(3) != null || matches.group(2).equals("setSrcDirs")) roots.clear();
+                    roots.addAll(found);
+                    configured = true;
+                }
+            }
+        } catch (Exception error) {
+            diagnostics.add("Java could not read build configuration " + root.relativize(metadata) + ".");
+            return new Build(metadata, List.of());
+        }
+        return new Build(metadata, configured ? Stream.concat(main.stream(), test.stream()).distinct().toList() : List.of());
+    }
+
     Map<String, Object> analyze() throws Exception {
         List<Path> paths;
-        try (Stream<Path> stream = Files.find(root, 64, (path, attrs) -> attrs.isRegularFile() && path.toString().endsWith(".java"))) {
+        try (Stream<Path> stream = Files.find(root, 64, (path, attrs) -> attrs.isRegularFile()
+            && (path.toString().endsWith(".java") || BUILD_FILES.contains(path.getFileName().toString())))) {
             paths = stream.filter(path -> {
                 for (Path part : root.relativize(path)) {
                     if (Set.of("build", "target", ".gradle", "node_modules").contains(part.toString())) return false;
@@ -160,11 +267,28 @@ public final class Analyze {
                 return true;
             }).sorted().toList();
         }
+        Map<Path, Build> builds = new HashMap<>();
+        paths.stream().filter(path -> BUILD_FILES.contains(path.getFileName().toString()))
+            .sorted(Comparator.comparing(path -> !path.getFileName().toString().equals("pom.xml")))
+            .forEach(file -> builds.computeIfAbsent(file.getParent(), ignored -> readBuild(file)));
         ParserConfiguration configuration = new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21);
         JavaParser parser = new JavaParser(configuration);
         List<CompilationUnit> units = new ArrayList<>();
-        Set<Path> roots = new TreeSet<>();
         for (Path path : paths) {
+            if (!path.toString().endsWith(".java")) continue;
+            Build build = null;
+            for (Path directory = path.getParent(); directory != null && directory.startsWith(root); directory = directory.getParent()) {
+                build = builds.get(directory);
+                if (build != null) break;
+            }
+            if (build != null) {
+                String configurationFile = root.relativize(build.file()).toString();
+                if (!build.roots().isEmpty() && build.roots().stream().noneMatch(path::startsWith)) {
+                    diagnostics.add("Java skipped source outside the configured roots in " + configurationFile + ".");
+                    continue;
+                }
+                sourceConfigurations.put(root.relativize(path).toString(), configurationFile);
+            }
             ParseResult<CompilationUnit> parsed = parser.parse(path);
             if (!parsed.isSuccessful() || parsed.getResult().isEmpty()) {
                 diagnostics.add("Some Java source files could not be parsed.");
@@ -173,21 +297,9 @@ public final class Analyze {
             var unit = parsed.getResult().get();
             unit.setStorage(path);
             units.add(unit);
-            Path sourceRoot = path.getParent();
-            String pkg = unit.getPackageDeclaration().map(declaration -> declaration.getNameAsString()).orElse("");
-            String[] segments = pkg.isEmpty() ? new String[0] : pkg.split("\\.");
-            for (int i = segments.length - 1; i >= 0 && sourceRoot != null; i--) {
-                if (sourceRoot.getFileName() == null || !sourceRoot.getFileName().toString().equals(segments[i])) {
-                    sourceRoot = null;
-                    break;
-                }
-                sourceRoot = sourceRoot.getParent();
-            }
-            if (sourceRoot != null && sourceRoot.startsWith(root)) roots.add(sourceRoot);
         }
         MemoryTypeSolver projectTypes = new MemoryTypeSolver();
         solver.add(projectTypes);
-        for (Path directory : roots) solver.add(new JavaParserTypeSolver(directory, configuration));
         Path jars = Path.of("/opt/cockpit/classpath");
         if (Files.isDirectory(jars)) try (var artifacts = Files.list(jars)) {
             for (Path jar : artifacts.filter(path -> path.toString().endsWith(".jar")).sorted().toList()) {
@@ -195,7 +307,8 @@ public final class Analyze {
             }
         }
         JavaSymbolSolver resolver = new JavaSymbolSolver(solver);
-        Map<String, List<TypeDeclaration<?>>> definitions = new HashMap<>();
+        // Reuse the parsed declarations. A disk-based solver can reparse directories on misses.
+        Map<String, List<TypeDeclaration<?>>> definitions = new TreeMap<>();
         for (CompilationUnit unit : units) {
             resolver.inject(unit);
             for (TypeDeclaration<?> type : unit.findAll(TypeDeclaration.class)) {
@@ -206,6 +319,7 @@ public final class Analyze {
             for (CallableDeclaration<?> declaration : unit.findAll(CallableDeclaration.class)) {
                 List<?> at = location(declaration);
                 if (at == null) continue;
+                declarationLocations.put(declaration, at);
                 String kind = declaration instanceof ConstructorDeclaration ? "constructor"
                     : declaration instanceof MethodDeclaration method && method.isStatic() ? "static-method" : "method";
                 String name = qualified(declaration);
@@ -220,7 +334,7 @@ public final class Analyze {
                 continue;
             }
             try { projectTypes.addDeclaration(entry.getKey(), JavaParserFacade.get(solver).getTypeDeclaration(entry.getValue().getFirst())); }
-            catch (RuntimeException ignored) { /* The source-root solver can still try the declaration. */ }
+            catch (RuntimeException ignored) { diagnostics.add("Some Java type declarations could not be indexed for symbol resolution."); }
         }
         units.sort(Comparator.comparing(unit -> relative(unit).contains("/src/test/") || relative(unit).startsWith("src/test/")));
         for (CompilationUnit unit : units) {
@@ -228,7 +342,8 @@ public final class Analyze {
             inspect(unit);
         }
         return Map.of("version", 1, "tool", "javaparser 3.27.1", "files", files, "callables", callables,
-            "dependencies", dependencies, "calls", calls, "diagnostics", diagnostics);
+            "dependencies", dependencies, "dependencyIssues", dependencyIssues, "externalImports", externalImports,
+            "calls", calls, "diagnostics", diagnostics);
     }
 
     public static void main(String[] args) throws Exception {

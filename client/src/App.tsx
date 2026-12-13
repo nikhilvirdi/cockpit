@@ -1,23 +1,29 @@
-import { lazy, Suspense, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import type { Core } from 'cytoscape';
 import { filterFileList, walkDirectoryHandle } from './folderScanner';
-import type { FolderHandle, ScannedFile } from './folderScanner';
+import type { FolderHandle, ScannedFolder } from './folderScanner';
+import { exclusionReport } from '../../core/src/exclusions';
 import type { GraphData, InputMode, Selection, View } from './types';
 import { analyze } from './graphData';
 import { EDGE_LIMIT, edgeKey, indexGraphs, languageName, location, NODE_LIMIT, projectGraph } from './graphView';
 import Sidebar from './components/Sidebar';
 import FileInspector from './components/FileInspector';
+import ExportPopover from './components/ExportPopover';
+import { applyTheme, getStoredTheme, type Theme } from './theme';
+import { isTestPath } from './testFiles';
 import './App.css';
 
 const GraphCanvas = lazy(() => import('./components/GraphCanvas'));
 const emptyGraph: GraphData = { nodes: [], edges: [], analysis: { cycles: [] }, symbolUsage: [] };
+const exclusionLabels = {
+  directory: 'Filtered directories', unsupported: 'Unsupported files', symlink: 'Symbolic links', unreadable: 'Unreadable paths',
+};
 const analysisMessage = {
   github: 'Cloning and analyzing repository…',
   folder: 'Analyzing local folder…',
 };
 const resultLimit = 40;
-const uploadLimit = 50 * 1024 * 1024;
 
 interface Exploration {
   selection: Selection;
@@ -30,18 +36,27 @@ const overview: Exploration = { selection: null, depth: 1 };
 export default function App() {
   const cyRef = useRef<Core | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const [theme, setTheme] = useState<Theme>(getStoredTheme);
   const [inputMode, setInputMode] = useState<InputMode>('github');
   const busy = useRef(false);
   const [graph, setGraph] = useState<GraphData | null>(null);
+  const [sourceName, setSourceName] = useState('');
   const [loading, setLoading] = useState<InputMode>();
   const [choosingFolder, setChoosingFolder] = useState(false);
   const [error, setError] = useState('');
   const [view, setView] = useState<View>('files');
   const [query, setQuery] = useState('');
   const [cycle, setCycle] = useState('');
+  const [hideTests, setHideTests] = useState(false);
+  const [resetTrigger, setResetTrigger] = useState(0);
+  const [isExportOpen, setIsExportOpen] = useState(false);
   const [fileState, setFileState] = useState<Exploration>(overview);
   const [functionState, setFunctionState] = useState<Exploration>(overview);
   const [functionFile, setFunctionFile] = useState<string>();
+
+  useEffect(() => {
+    applyTheme(theme);
+  }, [theme]);
 
   const indexed = useMemo(() => indexGraphs(graph ?? emptyGraph), [graph]);
   const index = indexed[view];
@@ -52,8 +67,11 @@ export default function App() {
   const selectedNode = state.selection?.kind === 'node' ? index.byId.get(state.selection.id) : undefined;
   const selectedEdge = state.selection?.kind === 'edge' ? index.byEdge.get(state.selection.id) : undefined;
   const currentCycle = cycle ? graph?.analysis.cycles[Number(cycle)] : undefined;
-  const cycleEdges = useMemo(() => currentCycle && new Set(currentCycle.map((id, i) =>
-    edgeKey(id, currentCycle[(i + 1) % currentCycle.length]))), [currentCycle]);
+  const cycleEdges = useMemo(() => {
+    if (!currentCycle) return;
+    const members = new Set(currentCycle);
+    return new Set(indexed.files.edges.filter(edge => members.has(edge.source) && members.has(edge.target)).map(edge => edge.id));
+  }, [currentCycle, indexed.files]);
   const scopedFunctions = functionFile ? indexed.functionsByFile.get(functionFile) : undefined;
   const large = index.nodes.length > NODE_LIMIT || index.edges.length > EDGE_LIMIT;
 
@@ -73,18 +91,31 @@ export default function App() {
       undefined, selectedEdge?.id, !!scopedFunctions);
   }, [view, currentCycle, large, state.focus, state.depth, scopedFunctions, index, selectedEdge, cycleEdges]);
 
+  const filteredVisible = useMemo(() => {
+    if (!hideTests) return visible;
+    const nodes = visible.nodes.filter(node => !isTestPath(node.file));
+    const nodeIds = new Set(nodes.map(n => n.id));
+    const edges = visible.edges.filter(edge => nodeIds.has(edge.source) && nodeIds.has(edge.target));
+    return {
+      ...visible,
+      nodes,
+      edges,
+    };
+  }, [visible, hideTests]);
+
   const results = useMemo(() => {
     const match = query.trim().toLowerCase();
     if (!match) return [];
     const exact = [], partial = [];
     for (const node of index.nodes) {
+      if (hideTests && isTestPath(node.file)) continue;
       const label = node.label.toLowerCase();
       if (label === match || node.callable?.name.toLowerCase() === match || node.file.toLowerCase() === match) exact.push(node);
       else if (label.includes(match) || node.detail.toLowerCase().includes(match)) partial.push(node);
       if (exact.length > resultLimit && partial.length > resultLimit) break;
     }
     return [...exact.slice(0, resultLimit + 1), ...partial.slice(0, resultLimit + 1)].slice(0, resultLimit + 1);
-  }, [index, query]);
+  }, [index, query, hideTests]);
 
   function reset() {
     setState(overview);
@@ -146,11 +177,98 @@ export default function App() {
     setView('files');
   }
 
-  async function runAnalysis(mode: InputMode, request: () => Promise<Response>) {
-    // Lock before any await so picker callbacks and form submits cannot overlap.
+  function toggleTheme() {
+    setTheme(current => (current === 'dark' ? 'light' : 'dark'));
+  }
+
+  function selectTheme(next: Theme) {
+    setTheme(next);
+  }
+
+  function toggleHideTests() {
+    setHideTests(prev => {
+      const next = !prev;
+      if (next && state.selection?.kind === 'node') {
+        const selected = index.byId.get(state.selection.id);
+        if (selected && isTestPath(selected.file)) {
+          select(null);
+        }
+      }
+      return next;
+    });
+  }
+
+  function handleResetLayout() {
+    setResetTrigger(c => c + 1);
+  }
+
+  const selectRef = useRef(select);
+  selectRef.current = select;
+
+  function fitGraph() {
+    const cy = cyRef.current;
+    if (!cy) return;
+    cy.fit(undefined, 28);
+    if (cy.zoom() > 1.15) {
+      cy.zoom({ level: 1.15, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
+    }
+  }
+
+  // Global keyboard shortcuts
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      const isInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if (event.key === 'Escape') {
+        if (isExportOpen) {
+          setIsExportOpen(false);
+          return;
+        }
+        if (state.selection) {
+          selectRef.current(null);
+          return;
+        }
+        if (query) {
+          setQuery('');
+          return;
+        }
+        if (isInput) {
+          target.blur();
+        }
+        return;
+      }
+
+      if (isInput) return;
+
+      if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        const searchInput = document.getElementById('node-search-input');
+        searchInput?.focus();
+        return;
+      }
+
+      if ((event.key === 'f' || event.key === 'F') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        fitGraph();
+        return;
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isExportOpen, query, state.selection]);
+
+  async function runAnalysis(mode: InputMode, sourceLabel: string, request: () => Promise<GraphData>) {
     if (busy.current) return;
     busy.current = true;
     setGraph(null);
+    setSourceName(sourceLabel);
     setLoading(mode);
     setError('');
     setView('files');
@@ -160,7 +278,7 @@ export default function App() {
     setQuery('');
     setCycle('');
     try {
-      setGraph(await analyze(request()));
+      setGraph(await request());
     } catch (failure) {
       setError(failure instanceof Error ? failure.message
         : mode === 'github' ? 'The repository could not be analyzed.' : 'The folder could not be analyzed.');
@@ -171,19 +289,26 @@ export default function App() {
   }
 
   function analyzeGithub(url: string) {
-    return runAnalysis('github', () => fetch('/api/analyze', {
+    const segments = url.split('/').filter(Boolean);
+    const label = segments[segments.length - 1]?.replace(/\.git$/, '') || 'repository';
+    return runAnalysis('github', label, () => analyze(fetch('/api/analyze', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repoUrl: url }),
-    }));
+    })));
   }
 
-  async function upload(files: ScannedFile[], name: string) {
-    if (!files.length) throw new Error('No supported source or configuration files were found.');
-    const bytes = files.reduce((total, entry) => total + entry.file.size, 0);
-    if (bytes > uploadLimit) throw new Error('The selected files exceed the 50 MB upload limit.');
+  async function upload(folder: ScannedFolder, name: string): Promise<GraphData> {
+    if (!folder.files.length) {
+      const examples = folder.exclusions.flatMap(group => group.examples).slice(0, 5);
+      throw new Error('No supported source or configuration files were found.' + (examples.length ? ` Skipped ${examples.join(', ')}.` : ''));
+    }
     const { createZipBundle } = await import('./zipBundle');
     const form = new FormData();
-    form.append('bundle', await createZipBundle(files), name + '.zip');
-    return fetch('/api/analyze-upload', { method: 'POST', body: form });
+    form.append('bundle', await createZipBundle(folder.files), name + '.zip');
+    const graph = await analyze(fetch('/api/analyze-upload', { method: 'POST', body: form }));
+    const exclusions = exclusionReport();
+    exclusions.merge(folder.exclusions);
+    exclusions.merge(graph.exclusions ?? []);
+    return { ...graph, exclusions: exclusions.groups() };
   }
 
   async function pickFolder() {
@@ -204,7 +329,7 @@ export default function App() {
       busy.current = false;
       setChoosingFolder(false);
     }
-    await runAnalysis('folder', async () => {
+    await runAnalysis('folder', folder.name, async () => {
       const files = await walkDirectoryHandle(folder).catch(() => {
         throw new Error('The selected folder could not be read.');
       });
@@ -218,7 +343,7 @@ export default function App() {
     const name = files[0].webkitRelativePath.split('/')[0] || 'Local folder';
     const filtered = filterFileList(files);
     event.currentTarget.value = '';
-    void runAnalysis('folder', () => upload(filtered, name));
+    void runAnalysis('folder', name, () => upload(filtered, name));
   }
 
   function changeCycle(value: string) {
@@ -247,9 +372,7 @@ export default function App() {
     ? indexed.unresolvedByCaller.get(selectedNode.id) ?? [] : [];
 
   return (
-    <div className="app-container" onKeyDown={event => {
-      if (event.key === 'Escape' && state.selection) select(null);
-    }}>
+    <div className="app-container">
       <input ref={element => {
         input.current = element;
         element?.setAttribute('webkitdirectory', '');
@@ -259,14 +382,49 @@ export default function App() {
         <span>{error}</span><button type="button" className="quiet-button" onClick={() => setError('')} aria-label="Dismiss error">×</button>
       </div>}
       <div className="workspace-container">
-        <Sidebar inputMode={inputMode} loading={!!loading || choosingFolder} onInputMode={setInputMode} onAnalyze={analyzeGithub} onFolder={pickFolder}
-          view={view} onView={toggleView} search={query} onSearch={setQuery}
-          results={results.slice(0, resultLimit)} moreResults={results.length > resultLimit} onFocus={focus}
-          cycles={(graph ?? emptyGraph).analysis.cycles} cycle={cycle} onCycle={changeCycle}
-          onZoomIn={() => changeZoom(1.25)} onZoomOut={() => changeZoom(0.8)} onFit={() => cyRef.current?.fit(undefined, 28)} />
+        <Sidebar
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onSelectTheme={selectTheme}
+          inputMode={inputMode}
+          loading={!!loading || choosingFolder}
+          onInputMode={setInputMode}
+          onAnalyze={analyzeGithub}
+          onFolder={pickFolder}
+          view={view}
+          onView={toggleView}
+          search={query}
+          onSearch={setQuery}
+          results={results.slice(0, resultLimit)}
+          moreResults={results.length > resultLimit}
+          onFocus={focus}
+          cycles={(graph ?? emptyGraph).analysis.cycles}
+          cycle={cycle}
+          onCycle={changeCycle}
+          onZoomIn={() => changeZoom(1.25)}
+          onZoomOut={() => changeZoom(0.8)}
+          onFit={fitGraph}
+          onResetLayout={handleResetLayout}
+          hasGraph={!!graph}
+          onOpenExport={() => setIsExportOpen(true)}
+          hideTests={hideTests}
+          onToggleHideTests={toggleHideTests}
+        />
         <main className="graph-workspace" aria-label={title}>
           <h1 className="sr-only">{title}</h1>
 
+          {!!graph?.exclusions?.length && <div className="coverage">
+            <details>
+              <summary>Excluded from analysis</summary>
+              <div className="coverage-body"><ul className="evidence-list">
+                {graph.exclusions.map(group => <li key={group.kind}>
+                  <strong>{exclusionLabels[group.kind]} ({group.count})</strong>
+                  {group.examples.map(path => <code key={path}>{path}</code>)}
+                  {group.count > group.examples.length && <small>Showing {group.examples.length} examples</small>}
+                </li>)}
+              </ul></div>
+            </details>
+          </div>}
           {!!graph?.languageCoverage?.length && <div className="coverage">
             <details>
               <summary>Language coverage</summary>
@@ -285,40 +443,61 @@ export default function App() {
               {functionGraph ? <Coverage graph={functionGraph} /> : <p>This result contains no callable data.</p>}
             </details>
           </div>}
-          {visible.limited && <p className="graph-message" role="status">
-            {visible.nodes.length < index.nodes.length
-              ? 'Showing ' + visible.nodes.length + ' of ' + index.nodes.length + (view === 'functions' ? ' callables.'
+          {filteredVisible.limited && <p className="graph-message" role="status">
+            {filteredVisible.nodes.length < index.nodes.length
+              ? 'Showing ' + filteredVisible.nodes.length + ' of ' + index.nodes.length + (view === 'functions' ? ' callables.'
                 : graph?.nodes.some(node => node.kind === 'package') ? ' files and packages.' : ' files.')
               : 'Some relationships are outside this view.'}
             {' '}Use search or the inspector to keep exploring.
           </p>}
-          {visible.nodes.length > 0 && !visible.edges.length && <p className="graph-message">
+          {filteredVisible.nodes.length > 0 && !filteredVisible.edges.length && <p className="graph-message">
             {view === 'files' ? 'No resolved dependencies in this view.' : 'No resolved calls in this view.'}
           </p>}
 
           <div className="canvas-frame">
             {loading && <AnalysisLoading message={analysisMessage[loading]} />}
             {graph && <Suspense fallback={<div className="layout-status" role="status">Loading graph…</div>}>
-              <GraphCanvas cyRef={cyRef} nodes={visible.nodes} edges={visible.edges} selection={state.selection}
-                onSelect={select} viewKey={'result:' + view} />
+              <GraphCanvas
+                cyRef={cyRef}
+                nodes={filteredVisible.nodes}
+                edges={filteredVisible.edges}
+                selection={state.selection}
+                theme={theme}
+                resetTrigger={resetTrigger}
+                onSelect={select}
+                viewKey={'result:' + view + (hideTests ? ':notests' : '')}
+              />
             </Suspense>}
-            {graph && (view === 'functions' || visible.canExpand) && (
+            {graph && (view === 'functions' || filteredVisible.canExpand) && (
               <div className="view-actions">
                 {view === 'functions' && <button type="button" className="quiet-button" onClick={() => switchView('files')}>Back to files</button>}
-                {visible.canExpand && <button type="button" className="quiet-button"
+                {filteredVisible.canExpand && <button type="button" className="quiet-button"
                   onClick={() => setState(previous => ({ ...previous, depth: previous.depth + 1 }))}>Expand neighborhood</button>}
               </div>
             )}
-            {graph && !visible.nodes.length && <div className="graph-empty" role="status">{noGraph}</div>}
+            {graph && !filteredVisible.nodes.length && <div className="graph-empty" role="status">{noGraph}</div>}
           </div>
         </main>
         <FileInspector view={view} index={index} selection={state.selection} unresolved={unresolved}
+          dependencyIssues={view === 'files' && selectedNode ? indexed.dependencyIssuesByFile.get(selectedNode.file) ?? [] : []}
+          externalImports={view === 'files' && selectedNode ? indexed.externalImportsByFile.get(selectedNode.file) ?? [] : []}
+          sourceEvidence={graph ? { source: graph.source, sourceExcerpts: graph.sourceExcerpts, files: indexed.files.byId, theme } : undefined}
           canExplore={!!functionGraph && functionGraph.coverage !== 'unavailable'}
           canOpenFile={file => indexed.files.byId.has(file)} onClose={closeInspector}
           onFocus={focus} onEdge={setInspection} onFunctions={exploreFunctions} onFile={openFile}
           callsForEdge={callsForEdge} functions={indexed.functions}
           moduleCalls={view === 'files' && selectedNode ? indexed.moduleCallsByFile.get(selectedNode.id) ?? [] : []} />
       </div>
+      {isExportOpen && (
+        <ExportPopover
+          cy={cyRef.current}
+          graph={index}
+          appTheme={theme}
+          sourceName={sourceName}
+          view={view}
+          onClose={() => setIsExportOpen(false)}
+        />
+      )}
     </div>
   );
 

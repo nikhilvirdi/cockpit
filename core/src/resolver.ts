@@ -1,6 +1,6 @@
 import * as path from 'path';
 import { ts } from 'ts-morph';
-import { TsConfigInfo, loadTsConfigForFile } from './tsconfig';
+import { TsConfigInfo, loadTsConfigForFile, workspaceSystem } from './tsconfig';
 
 export interface ResolveOptions {
   rootDir: string;
@@ -154,7 +154,7 @@ export function resolveImportTarget(options: ResolveOptions): string | null {
           trimmed,
           fromFilePath,
           tsConfigInfo.compilerOptions,
-          ts.sys
+          workspaceSystem(rootDir)
         );
         if (resolution.resolvedModule?.resolvedFileName) {
           const resolvedCandidate = path.resolve(resolution.resolvedModule.resolvedFileName);
