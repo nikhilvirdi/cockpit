@@ -24,7 +24,7 @@ The synthetic ZIP holds 2,000 TypeScript modules and one `tsconfig.json`. It pro
 |---|---|
 | 5,000 entries (`MAX_FILE_COUNT`) | The API returns HTTP 413. For ZIPs, the count includes explicit directory entries. Git checks the recursive tree before checkout. |
 | 50 MiB (`MAX_UPLOAD_SIZE`, bytes) | The API returns HTTP 413 if the compressed ZIP, expanded ZIP, or Git tree bytes exceed the limit. The Git pack has its own check at twice this limit. |
-| 90 nodes and 260 edges | Cockpit caps the interactive graph projection and shows a status message when it omits results. Search and the inspector still access the full returned graph. |
+| 90 nodes and 260 edges | The directory overview applies the caps after aggregation. It keeps the current map when an expansion exceeds a cap and offers folder or file scope. The Files and Functions views show a status when their projection omits results. Search and evidence still use the full returned graph. |
 
 ## Reproduce
 
@@ -43,3 +43,16 @@ The profiling image wraps the existing analyzers to read the container peak befo
 
 - Python had the slowest HTTP pipeline despite only 15 graph files. Time container startup, snapshot copying, and Python analysis separately before deciding where to optimize.
 - Go had the highest native peak at 597 MiB. Measure cold package loading separately before tuning the Go memory budget.
+
+## Directory overview layout
+
+Measured in headless Chromium at 1450 by 940 on the Windows machine above. Each workload used three fresh browser pages and an actual analysis response. Layout time runs from sending the graph to the ELK worker through its reply. Render time runs from the reply through the first subsequent Cytoscape render. Upload, analysis, and navigation time are outside these figures.
+
+| Workload | View | Visible nodes / edges | Median layout (ms) | Median render (ms) |
+|---|---|---:|---:|---:|
+| go-chi/chi, largest corpus workspace by file count (91 files) | Collapsed | 13 / 1 | 152.5 | 9.8 |
+| go-chi/chi | `_examples` expanded | 25 / 1 | 149.5 | 8.0 |
+| 2,000-file workspace | Collapsed | 1 / 0 | 141.8 | 3.9 |
+| 2,000-file workspace | One 20-file folder in focus | 21 / 19 | 175.3 | 12.4 |
+
+Chromium advanced 7 to 12 animation frames while the worker was pending. Both expanded cases rendered a compound folder. To reproduce after building the client, set `COCKPIT_OVERVIEW_BENCHMARK=1` and configure a pinned native analyzer image for the pinned Go workspace. Run `node --test --test-name-pattern 'measure the pinned' client/test/explorer.test.mjs` from the repository root.

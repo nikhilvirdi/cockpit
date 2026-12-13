@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { FunctionGraph, GraphData, Selection, SourceRange, View } from '../types';
 import { sourceRangeKey } from '../../../core/src/types';
 import { languageName, location, resolutionCounts, resolutionLabel } from '../graphView';
@@ -27,6 +27,9 @@ interface Props {
   callsForEdge: ViewEdge[];
   functions: GraphIndex;
   moduleCalls: FunctionGraph['moduleCalls'];
+  aggregate?: ViewEdge;
+  aggregateEndpoints?: string[];
+  onFileEdge: (id: string) => void;
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -56,6 +59,42 @@ function Location({ range, evidence }: { range?: SourceRange; evidence?: SourceE
         analyzedLanguage={evidence.files.get(range.file)?.language} />}
     </>
   );
+}
+
+function DependencySites({ edge, evidence }: { edge: ViewEdge; evidence?: SourceEvidence }) {
+  return (['import', 'include', 'package', 'reference'] as const).map(kind => {
+    const sites = [...((edge.evidenceKind ?? edge.dependency ?? 'import') === kind ? edge.evidence ?? [] : []),
+      ...(kind === 'package' ? [] : edge.additionalEvidence?.[kind] ?? [])];
+    return sites.length > 0 && <Section key={kind} title={{ import: 'Import sites', include: 'Include sites',
+      package: 'Package import sites', reference: 'Reference sites' }[kind]}>
+      <ul className="evidence-list">{sites.map((at, i) => <li key={i}><Location range={at} evidence={evidence} /></li>)}</ul>
+    </Section>;
+  });
+}
+
+function FolderDependencies({ members, endpoints, evidence, index, onClose, onFileEdge }: {
+  members: ViewEdge[]; endpoints?: string[]; evidence?: SourceEvidence; index: GraphIndex;
+  onClose: () => void; onFileEdge: (id: string) => void;
+}) {
+  const [limit, setLimit] = useState(20);
+  return <aside className="dependency-inspector" aria-label="Folder dependency inspector">
+    <header className="inspector-header">
+      <h2>Folder dependency inspector</h2>
+      <button type="button" className="quiet-button" aria-label="Close inspector" onClick={onClose}>×</button>
+    </header>
+    <div className="inspector-body">
+      <p className="muted">{endpoints?.join(' → ')}</p>
+      <Section title="Underlying file edges">
+        <p className="muted">{resolutionCounts(members)}</p>
+        {members.slice(0, limit).map(edge => <details key={edge.id} className="inspector-details">
+          <summary>{index.byId.get(edge.source)?.detail} → {index.byId.get(edge.target)?.detail}</summary>
+          <DependencySites edge={edge} evidence={evidence} />
+          <button type="button" className="quiet-button" onClick={() => onFileEdge(edge.id)}>Inspect file dependency</button>
+        </details>)}
+        {members.length > limit && <button type="button" className="quiet-button" onClick={() => setLimit(value => value + 20)}>More file edges</button>}
+      </Section>
+    </div>
+  </aside>;
 }
 
 function Relations({ edges, index, incoming, view, onFocus, onEdge }: {
@@ -108,7 +147,10 @@ function Endpoint({ role, node, onFocus }: { role: string; node: ViewNode; onFoc
 export default function FileInspector({
   view, index, selection, unresolved, canExplore, onClose, onFocus, onEdge, onFunctions, onFile, canOpenFile,
   callsForEdge, functions: callableIndex, moduleCalls, sourceEvidence, dependencyIssues, externalImports,
+  aggregate, aggregateEndpoints, onFileEdge,
 }: Props) {
+  if (aggregate?.members) return <FolderDependencies key={aggregate.id} members={aggregate.members} endpoints={aggregateEndpoints}
+    index={index} evidence={sourceEvidence} onClose={onClose} onFileEdge={onFileEdge} />;
   const node = selection?.kind === 'node' ? index.byId.get(selection.id) : undefined;
   const edge = selection?.kind === 'edge' ? index.byEdge.get(selection.id) : undefined;
   const from = edge && index.byId.get(edge.source);
@@ -278,14 +320,7 @@ export default function FileInspector({
               {edge.resolution && <span className="muted">{resolutionLabel[edge.resolution]}</span>}
               {edge.cycle && <span className="cycle-note">Circular dependency</span>}
             </div>
-            {!edge.call && (['import', 'include', 'package', 'reference'] as const).map(kind => {
-              const sites = [...((edge.evidenceKind ?? edge.dependency ?? 'import') === kind ? edge.evidence ?? [] : []),
-                ...(kind === 'package' ? [] : edge.additionalEvidence?.[kind] ?? [])];
-              return sites.length > 0 && <Section key={kind} title={{ import: 'Import sites', include: 'Include sites',
-                package: 'Package import sites', reference: 'Reference sites' }[kind]}>
-                <ul className="evidence-list">{sites.map((at, i) => <li key={i}><Location range={at} evidence={sourceEvidence} /></li>)}</ul>
-              </Section>;
-            })}
+            {!edge.call && <DependencySites edge={edge} evidence={sourceEvidence} />}
             {!!edge.configurations?.length && <Section title="Build configuration">
               <ul className="evidence-list">
                 {edge.configurations.map(file => <li key={file}><code>{file}</code></li>)}

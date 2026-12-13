@@ -7,6 +7,7 @@ export const nodeId = (id: string) => 'node:' + id;
 export const edgeId = (id: string) => 'edge:' + id;
 
 function label(node: ViewNode) {
+  if (node.folder) return node.label;
   if (!node.callable) {
     return node.label.length > 24 ? node.label.slice(0, 10) + '…' + node.label.slice(-12) : node.label;
   }
@@ -25,8 +26,10 @@ function label(node: ViewNode) {
 export function graphElements(nodes: ViewNode[], edges: ViewEdge[], nodeMap: Map<string, ViewNode>, theme: Theme): ElementDefinition[] {
   return [
     ...nodes.map(node => ({
-      group: 'nodes' as const, data: { id: nodeId(node.id), canonicalId: node.id, label: label(node) },
-      classes: node.cycle ? 'cycle' : '',
+      group: 'nodes' as const, data: { id: nodeId(node.id), canonicalId: node.id, label: label(node),
+        ...(node.parent && { parent: nodeId(node.parent) }) },
+      classes: node.folder ? 'folder' : node.cycle ? 'cycle' : '',
+      grabbable: !node.folder,
     })),
     ...edges.map(edge => {
       const lang = resolveEdgeLanguage(edge, nodeMap, edges);
@@ -36,6 +39,7 @@ export function graphElements(nodes: ViewNode[], edges: ViewEdge[], nodeMap: Map
       if (edge.symbols?.some(item => !item.typeOnly)) classNames.push('symbol-edge');
       else if (edge.symbols?.length) classNames.push('type-edge');
       if (edge.resolution === 'heuristic') classNames.push('heuristic-edge');
+      if (edge.members) classNames.push('folder-edge');
 
       return {
         group: 'edges' as const,
@@ -47,6 +51,7 @@ export function graphElements(nodes: ViewNode[], edges: ViewEdge[], nodeMap: Map
           loop: edge.source === edge.target,
           language: lang,
           color,
+          ...(edge.members && { weight: edge.members.length, weightLabel: String(edge.members.length) }),
         },
         classes: classNames.join(' '),
       };

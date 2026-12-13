@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readGraph } from '../src/graphData.ts';
+import { directoryTree, projectDirectories, repositoryScope } from '../src/directoryOverview.ts';
 import { filterFileList } from '../src/folderScanner.ts';
 import { edgeKey, indexGraphs, location, NODE_LIMIT, projectGraph, resolutionCounts } from '../src/graphView.ts';
 
@@ -66,5 +67,20 @@ assert.equal(location(range), 'a.ts:1:4–1:16');
 assert.equal(location(), 'Location unavailable');
 assert.throws(() => readGraph({ nodes: false, edges: [] }), /invalid dependency graph/);
 assert.deepEqual(readGraph({ nodes: [], edges: [] }).nodes, []);
+
+const left = Array.from({ length: 14 }, (_, i) => ({ id: `src/main/consumer${i}.ts` }));
+const right = Array.from({ length: 20 }, (_, i) => ({ id: `lib/supplier${i}.ts` }));
+const dense = directoryTree(indexGraphs(readGraph({ nodes: [...left, ...right],
+  edges: left.flatMap(from => right.map(to => ({ from: from.id, to: to.id }))),
+})).files, false);
+const collapsed = projectDirectories(dense, repositoryScope);
+assert.ok(collapsed.nodes.some(node => node.label === 'src/main'));
+assert.equal(collapsed.edges.length, 1);
+assert.equal(collapsed.edges[0].members?.length, 280);
+assert.equal(collapsed.limited, false);
+const expanded = projectDirectories(dense, { expanded: new Set(dense.folders.keys()) });
+assert.equal(expanded.nodes.length, 36);
+assert.equal(expanded.edges.length, 280);
+assert.equal(expanded.limited, true);
 console.log('Graph projection and response validation passed.');
 

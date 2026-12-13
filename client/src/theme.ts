@@ -55,6 +55,10 @@ export function getGraphStyles(theme: Theme): StylesheetJson {
         'text-overflow-wrap': 'anywhere',
       },
     },
+    { selector: 'node.folder', style: { 'background-color': isDark ? '#222222' : '#f2f5f8', 'font-size': 15,
+      'border-width': 1.5, 'border-color': isDark ? '#77818d' : '#8191a1' } },
+    { selector: 'node.folder:parent', style: { 'background-opacity': 0.3, 'text-valign': 'top',
+      'text-margin-y': 21, padding: '24px', 'z-compound-depth': 'auto' } },
     {
       selector: 'edge',
       style: {
@@ -70,6 +74,9 @@ export function getGraphStyles(theme: Theme): StylesheetJson {
       },
     },
     { selector: 'edge[?loop]', style: { 'control-point-step-size': 70 } },
+    { selector: 'edge.folder-edge', style: { label: 'data(weightLabel)', 'font-size': 13,
+      color: isDark ? '#f0f0f0' : '#1f2328', 'text-background-color': isDark ? '#161616' : '#ffffff',
+      'text-background-opacity': 1, 'text-background-padding': '3px' } },
     ...Object.keys(LANGUAGE_PALETTE).map(language => {
       const color = getEdgeColor(language as SupportedLanguage, theme);
       return { selector: 'edge.lang-' + language, style: { 'line-color': color, 'target-arrow-color': color } };

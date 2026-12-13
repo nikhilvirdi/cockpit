@@ -7,7 +7,7 @@ import { getGraphStyles } from './theme';
 import type { View } from './types';
 
 export async function exportEntireGraph(
-  graph: GraphIndex, sourceName: string, view: View, options: ExportOptions, signal: AbortSignal,
+  graph: GraphIndex, sourceName: string, view: Exclude<View, 'overview'>, options: ExportOptions, signal: AbortSignal,
 ) {
   const container = document.createElement('div');
   Object.assign(container.style, {

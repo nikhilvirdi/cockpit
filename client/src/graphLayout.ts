@@ -1,7 +1,7 @@
 import ELK from 'elkjs/lib/elk-api.js';
 import workerUrl from 'elkjs/lib/elk-worker.min.js?url';
-import type { ElkExtendedEdge } from 'elkjs/lib/elk-api.js';
-import type { Core, Position } from 'cytoscape';
+import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api.js';
+import type { Core, NodeSingular, Position } from 'cytoscape';
 
 export async function layoutGraph(cy: Core, signal: AbortSignal) {
   signal.throwIfAborted();
@@ -10,13 +10,20 @@ export async function layoutGraph(cy: Core, signal: AbortSignal) {
   let abort: () => void = () => {};
   try {
     const elk = new ELK({ workerFactory: () => worker });
-    const nodes = cy.nodes().map(node => ({ id: node.id(), width: node.outerWidth(), height: node.outerHeight() }));
+    const compound = cy.nodes(':parent').nonempty();
+    function shape(node: NodeSingular): ElkNode {
+      if (node.isParent()) return { id: node.id(), children: node.children().map(shape),
+        layoutOptions: { 'elk.padding': '[top=36,left=24,bottom=24,right=24]' } };
+      return { id: node.id(), width: node.outerWidth(), height: node.outerHeight() };
+    }
+    const nodes = cy.nodes().filter(node => node.parent().empty()).map(shape);
     const edges = cy.edges().map<ElkExtendedEdge>(edge => ({ id: edge.id(), sources: [edge.source().id()], targets: [edge.target().id()] }));
     const layout = elk.layout({
       id: 'graph',
       layoutOptions: {
         'elk.algorithm': 'layered',
         'elk.direction': 'RIGHT',
+        ...(compound && { 'elk.hierarchyHandling': 'INCLUDE_CHILDREN' }),
         'elk.edgeRouting': 'POLYLINE',
         'elk.spacing.nodeNode': '32',
         'elk.layered.spacing.nodeNodeBetweenLayers': '76',
@@ -36,14 +43,19 @@ export async function layoutGraph(cy: Core, signal: AbortSignal) {
       }),
     ]);
     const positions = new Map<string, Position>();
-    for (const node of result.children ?? []) {
-      if (typeof node.x !== 'number' || typeof node.y !== 'number' || !Number.isFinite(node.x) || !Number.isFinite(node.y)) {
-        throw new Error('The layout returned invalid positions.');
+    function position(nodes: ElkNode[], x = 0, y = 0) {
+      for (const node of nodes) {
+        if (typeof node.x !== 'number' || typeof node.y !== 'number' || !Number.isFinite(node.x) || !Number.isFinite(node.y)) {
+          throw new Error('The layout returned invalid positions.');
+        }
+        positions.set(node.id, { x: x + node.x + (node.width ?? 0) / 2, y: y + node.y + (node.height ?? 0) / 2 });
+        position(node.children ?? [], x + node.x, y + node.y);
       }
-      positions.set(node.id, { x: node.x + node.width / 2, y: node.y + node.height / 2 });
     }
-    if (positions.size !== nodes.length) throw new Error('The layout omitted nodes.');
-    return { positions, routes: result.edges ?? [] };
+    position(result.children ?? []);
+    if (positions.size !== cy.nodes().length) throw new Error('The layout omitted nodes.');
+    // Cytoscape routes compound edges around its live parent bounds.
+    return { positions, routes: compound ? [] : result.edges ?? [] };
   } finally {
     clearTimeout(timer);
     signal.removeEventListener('abort', abort);

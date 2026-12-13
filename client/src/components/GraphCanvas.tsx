@@ -19,6 +19,8 @@ interface Props {
   viewKey: string;
   theme: Theme;
   resetTrigger?: number;
+  layoutAnchor?: string;
+  directories?: boolean;
   onSelect: (selection: Selection) => void;
 }
 
@@ -37,7 +39,7 @@ function highlight(cy: Core, selection: Selection, center = true) {
       const edge = cy.getElementById(edgeId(selection.id));
       if (edge.empty()) return;
       const endpoints = edge.connectedNodes();
-      elements.not(edge.union(endpoints)).addClass('dimmed');
+      elements.not(edge.union(endpoints).union(endpoints.ancestors())).addClass('dimmed');
       edge.addClass('active');
       endpoints.addClass('active');
       if (center) cy.center(endpoints);
@@ -47,7 +49,8 @@ function highlight(cy: Core, selection: Selection, center = true) {
       const outgoing = node.outgoers('edge');
       const incoming = node.incomers('edge');
       const edges = outgoing.union(incoming);
-      elements.not(node.union(edges).union(edges.connectedNodes())).addClass('dimmed');
+      const related = node.union(edges.connectedNodes());
+      elements.not(related.union(edges).union(related.ancestors())).addClass('dimmed');
       outgoing.union(outgoing.targets().not(node)).addClass('dependency');
       incoming.union(incoming.sources().not(node)).addClass('dependent');
       node.addClass('active');
@@ -62,7 +65,7 @@ function fit(cy: Core) {
 }
 
 export default function GraphCanvas({
-  cyRef, nodes, edges, selection, viewKey, theme, resetTrigger, onSelect,
+  cyRef, nodes, edges, selection, viewKey, theme, resetTrigger, layoutAnchor, directories, onSelect,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const drawn = useRef({ viewKey: '', ids: new Set<string>(), pending: false });
@@ -130,7 +133,7 @@ export default function GraphCanvas({
 
     const mouseOver = (event: EventObject) => {
       event.target.addClass('hover');
-      container.style.cursor = event.target.isNode() ? 'grab' : 'pointer';
+      container.style.cursor = event.target.isNode() && !event.target.hasClass('folder') ? 'grab' : 'pointer';
       if (event.target.isNode()) {
         const id = event.target.data('canonicalId');
         const node = nodeMapRef.current.get(id);
@@ -248,11 +251,11 @@ export default function GraphCanvas({
     }
     const definitions = graphElements(nodes, edges, nodeMapRef.current, themeRef.current);
     const ids = new Set(definitions.map(element => element.data.id!));
-    if (!previous.pending && sameView && sameElements(ids, previous.ids)) return;
+    if (!directories && !previous.pending && sameView && sameElements(ids, previous.ids)) return;
 
     const savedPos = !sameView ? savedPositions.current.get(viewKey) : undefined;
     const savedVp = !sameView ? viewports.current.get(viewKey) : undefined;
-    if (!previous.pending && savedPos && savedVp && sameElements(ids, savedVp.ids)) {
+    if (!directories && !previous.pending && savedPos && savedVp && sameElements(ids, savedVp.ids)) {
       cy.batch(() => {
         cy.elements().remove();
         cy.add(definitions);
@@ -270,13 +273,13 @@ export default function GraphCanvas({
     const controller = new AbortController();
     const oldPositions = new Map(cy.nodes().map(node => [node.id(), node.position()]));
     const focus = cy.nodes('.active').first();
-    const anchorId = focus.id();
+    const anchorId = layoutAnchor ? nodeId(layoutAnchor) : focus.id();
     const anchor = oldPositions.get(anchorId);
     cy.batch(() => {
-      cy.elements().filter(element => !sameView || !ids.has(element.id())).remove();
+      cy.elements().filter(element => directories || !sameView || !ids.has(element.id())).remove();
       cy.add(definitions.filter(element => cy.getElementById(element.data.id!).empty()));
       if (!sameView || !previous.ids.size) {
-        cy.layout({ name: 'grid', fit: false, avoidOverlap: true, spacingFactor: 1.25 }).run();
+        cy.nodes(':childless').layout({ name: 'grid', fit: false, avoidOverlap: true, spacingFactor: 1.25 }).run();
         for (const [id, pos] of manualPositions.current) {
           const n = cy.getElementById(id);
           if (n.length) n.position(pos);
@@ -297,7 +300,7 @@ export default function GraphCanvas({
       const offset: Position = sameView && anchor && newAnchor
         ? { x: anchor.x - newAnchor.x, y: anchor.y - newAnchor.y } : { x: 0, y: 0 };
       cy.batch(() => {
-        cy.nodes().positions(node => {
+        cy.nodes(':childless').positions(node => {
           const manual = manualPositions.current.get(node.id());
           if (manual) return manual;
           const point = positions.get(node.id())!;
@@ -333,7 +336,7 @@ export default function GraphCanvas({
       if (controller.signal.aborted || cy.destroyed()) return;
       console.error('Cockpit graph layout failed', error);
       cy.edges().removeStyle('curve-style edge-distances segment-weights segment-distances');
-      cy.layout({ name: 'grid', fit: false, avoidOverlap: true, spacingFactor: 1.25 }).run();
+      cy.nodes(':childless').layout({ name: 'grid', fit: false, avoidOverlap: true, spacingFactor: 1.25 }).run();
       for (const [id, pos] of manualPositions.current) {
         const n = cy.getElementById(id);
         if (n.length) n.position(pos);
@@ -345,7 +348,7 @@ export default function GraphCanvas({
     });
 
     return () => controller.abort();
-  }, [cyRef, edges, nodes, viewKey, relayoutCount]);
+  }, [cyRef, edges, nodes, viewKey, relayoutCount, layoutAnchor, directories]);
 
   useEffect(() => {
     const cy = cyRef.current;

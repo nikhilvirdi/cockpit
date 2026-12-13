@@ -80,13 +80,14 @@ export default function Sidebar({
 
       <div className="explorer-controls">
         <div className="segmented" aria-label="Dependency level">
+          <button type="button" aria-pressed={view === 'overview'} onClick={() => onView('overview')}>Overview</button>
           <button type="button" aria-pressed={view === 'files'} onClick={() => onView('files')}>Files</button>
           <button type="button" aria-pressed={view === 'functions'} onClick={() => onView('functions')}>Functions</button>
         </div>
 
         <div className="search-label-row">
           <label className="field-label" htmlFor="node-search-input">
-            {view === 'files' ? 'Search files' : 'Search functions'}
+            {view === 'functions' ? 'Search functions' : 'Search files'}
           </label>
           <span className="shortcut-hint" aria-hidden="true">/</span>
         </div>
@@ -96,7 +97,7 @@ export default function Sidebar({
             type="search"
             value={search}
             onChange={event => onSearch(event.target.value)}
-            placeholder={view === 'files' ? 'Filename or path (/)' : 'Name, scope or path (/)'}
+            placeholder={view === 'functions' ? 'Name, scope or path (/)' : 'Filename or path (/)'}
             title="Search (/ to focus)"
             onKeyDown={event => {
               if (event.key === 'Enter' && results[0]) onFocus(results[0].id);
@@ -120,7 +121,7 @@ export default function Sidebar({
           </button>
         </div>
 
-        {view === 'files' && cycles.length > 0 && (
+        {view !== 'functions' && cycles.length > 0 && (
           <div className="cycle-filter">
             <label className="field-label" htmlFor="cycle-select-filter">Circular dependencies</label>
             <select id="cycle-select-filter" value={cycle} onChange={event => onCycle(event.target.value)}>

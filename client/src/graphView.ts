@@ -8,6 +8,8 @@ export interface ViewNode {
   context?: string;
   callable?: CallableNode;
   cycle?: boolean;
+  parent?: string;
+  folder?: boolean;
   package?: boolean;
   language?: Language;
 }
@@ -25,6 +27,7 @@ export interface ViewEdge {
   evidence?: SourceRange[];
   additionalEvidence?: GraphData['edges'][number]['additionalEvidence'];
   configurations?: string[];
+  members?: ViewEdge[];
 }
 
 export const EDGE_LIMIT = 260;

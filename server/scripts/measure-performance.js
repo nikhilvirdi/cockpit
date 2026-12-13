@@ -108,7 +108,11 @@ async function main() {
   }
 }
 
-(process.argv[2] === '--worker' ? serve() : main()).catch(error => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  (process.argv[2] === '--worker' ? serve() : main()).catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { syntheticBundle };

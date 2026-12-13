@@ -72,6 +72,8 @@ The server acquires a workspace, calls the core analysis pipeline, and returns i
 
 The client receives the completed graph and evidence. It derives visible subgraphs from selection and focus state instead of requesting a new static analysis on every click. It never treats its own rendering output as the source of truth. Graph state, selection state, and source evidence stay logically separate.
 
+The default overview groups the full filtered file graph by repository directories. Directory chains with no files or sibling directories share a label. Expanded folders are Cytoscape compounds laid out by the ELK worker. A link between visible groups carries the count and evidence of its underlying dependencies. Links within a collapsed group appear when the relevant folders are opened. The overview checks the visible node and edge caps after aggregation and offers a narrower scope when an expansion would exceed them.
+
 ### Input Acquisition and Workspace Handling
 
 #### Public GitHub Repository

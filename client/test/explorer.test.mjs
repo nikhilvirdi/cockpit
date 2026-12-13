@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { after, before, test } from 'node:test';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 
 const require = createRequire(import.meta.url);
 const app = require('../../server/src');
@@ -38,7 +40,8 @@ after(async () => {
   if (server) await new Promise(resolve => server.close(resolve));
 });
 
-async function open(t, { viewport = { width: 1450, height: 940 }, workerFailure = false, colorScheme = 'dark', deviceScaleFactor = 1 } = {}) {
+async function open(t, { viewport = { width: 1450, height: 940 }, workerFailure = false,
+  colorScheme = 'dark', deviceScaleFactor = 1, measureLayout = false } = {}) {
   const page = await browser.newPage({ viewport, colorScheme, deviceScaleFactor });
   t.after(() => page.close());
   page.setDefaultTimeout(8000);
@@ -48,8 +51,9 @@ async function open(t, { viewport = { width: 1450, height: 940 }, workerFailure 
     if ((message.type() === 'error' || message.type() === 'warning') &&
       !/network error|ERR_|Failed to load resource/.test(message.text())) errors.push(message.text());
   });
-  await page.addInitScript(({ workerFailure }) => {
+  await page.addInitScript(({ workerFailure, measureLayout }) => {
     window.explorerWorkers = { started: 0, active: 0 };
+    window.overviewTimings = [];
     const BaseWorker = window.Worker;
     window.Worker = class extends BaseWorker {
       constructor(...args) {
@@ -62,9 +66,32 @@ async function open(t, { viewport = { width: 1450, height: 940 }, workerFailure 
         window.explorerWorkers.active--;
         super.terminate();
       }
+      postMessage(message, ...args) {
+        if (measureLayout && message.cmd === 'layout') {
+          const started = performance.now();
+          let frames = 0;
+          let finished = false;
+          requestAnimationFrame(function count() {
+            if (!finished) { frames++; requestAnimationFrame(count); }
+          });
+          const finish = event => {
+            if (event.data.id !== message.id) return;
+            this.removeEventListener('message', finish);
+            finished = true;
+            const ready = performance.now();
+            const cy = document.querySelector('.graph-surface')._cyreg.cy;
+            cy.one('render', () => window.overviewTimings.push({
+              layoutMs: ready - started, renderMs: performance.now() - ready, frames,
+              nodes: cy.nodes().length, edges: cy.edges().length, compounds: cy.nodes(':parent').length,
+            }));
+          };
+          this.addEventListener('message', finish);
+        }
+        super.postMessage(message, ...args);
+      }
     };
     Object.defineProperty(window, 'showDirectoryPicker', { configurable: true, value: undefined });
-  }, { workerFailure });
+  }, { workerFailure, measureLayout });
   await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ body: '', contentType: 'text/css' }));
   await page.goto(url);
   return { page, errors };
@@ -100,7 +127,7 @@ async function tapEdge(page, id) {
   await page.mouse.click(point.x, point.y);
 }
 
-async function chooseFolder(page, folder) {
+async function chooseFolder(page, folder, overview = false) {
   await page.getByRole('button', { name: 'Local folder' }).click();
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Select folder', exact: true }).click();
@@ -108,7 +135,10 @@ async function chooseFolder(page, folder) {
   await (await chooser).setFiles(folder);
   const result = await response;
   assert.equal(result.status(), 200, await result.text());
-  return result.json();
+  const graph = await result.json();
+  await page.locator('.analysis-loading').waitFor({ state: 'hidden' });
+  if (!overview) await page.getByRole('button', { name: 'Files', exact: true }).click();
+  return graph;
 }
 
 async function search(page, query, name) {
@@ -117,13 +147,131 @@ async function search(page, query, name) {
   await matches.getByRole('button', { name: name ?? new RegExp(query.replaceAll('.', '\\.')), exact: false }).first().click();
 }
 
-async function analyze(page, repo = defaultRepo) {
+async function analyze(page, repo = defaultRepo, overview = false) {
   if (!await page.getByLabel('Repository URL').isVisible()) await page.getByRole('button', { name: 'GitHub', exact: true }).click();
   const response = page.waitForResponse(res => new URL(res.url()).pathname === '/api/analyze', { timeout: analysisResponseTimeout });
   await page.getByLabel('Repository URL').fill(repo);
   await page.getByRole('button', { name: 'Analyze repository' }).click();
-  return response;
+  const result = await response;
+  await page.locator('.analysis-loading').waitFor({ state: 'hidden' });
+  if (result.ok() && !overview) await page.getByRole('button', { name: 'Files', exact: true }).click();
+  return result;
 }
+
+async function tapFolder(page, path) {
+  await page.locator('.graph-surface').evaluate((element, path) => {
+    const folder = element._cyreg.cy.nodes('.folder').find(node => node.data('canonicalId') === '\0directory:' + path);
+    if (!folder) throw new Error('Folder is missing: ' + path);
+    folder.emit('tap');
+  }, path);
+}
+
+test('folder overview compresses paths, lays out compounds, and opens aggregate evidence', async t => {
+  const { page, errors } = await open(t);
+  const root = await mkdtemp(join(tmpdir(), 'cockpit-overview-test-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const consumers = 'src/main/java/com/acme';
+  await mkdir(join(root, consumers), { recursive: true });
+  await mkdir(join(root, 'lib'));
+  const source = "import { leaf } from '../../../../../lib/leaf'; export const result = leaf();";
+  await writeFile(join(root, consumers, 'app.ts'), source);
+  await writeFile(join(root, consumers, 'app.test.ts'), source);
+  await writeFile(join(root, 'lib', 'leaf.ts'), 'export function leaf() { return 1; }');
+  const graph = await chooseFolder(page, root, true);
+  assert.equal(graph.edges.length, 2);
+  await arranged(page);
+  await page.getByRole('main', { name: 'Repository overview' }).waitFor();
+  const start = await canvasState(page);
+  assert.ok(start.nodes.some(node => node.label === consumers));
+  assert.equal(start.edges.length, 1);
+  assert.equal(await page.locator('.graph-surface').evaluate(element => element._cyreg.cy.edges().first().data('weight')), 2);
+  await tapEdge(page, start.edges[0].id);
+  const inspector = page.getByRole('complementary', { name: 'Folder dependency inspector' });
+  await inspector.getByRole('heading', { name: 'Underlying file edges' }).waitFor();
+  await inspector.locator('summary').filter({ hasText: '/app.ts' }).click();
+  await inspector.getByRole('heading', { name: 'Import sites' }).waitFor();
+  await inspector.locator('.source-location').getByText(/app\.ts:1:1/).waitFor();
+  await page.getByRole('button', { name: 'Hide test files' }).click();
+  await page.waitForFunction(() => document.querySelector('.graph-surface')?._cyreg?.cy?.edges().first().data('weight') === 1);
+  await tapFolder(page, consumers);
+  await arranged(page);
+  assert.equal(await page.locator('.graph-surface').evaluate(element => {
+    const file = element._cyreg.cy.nodes().find(node => node.data('canonicalId').endsWith('/app.ts'));
+    return file.parent().data('canonicalId');
+  }), '\0directory:' + consumers);
+  assert.ok(await page.evaluate(() => window.explorerWorkers.started >= 3));
+  await tapFolder(page, consumers);
+  await arranged(page);
+  assert.equal((await canvasState(page)).nodes.length, 2);
+  assert.deepEqual(errors, []);
+});
+
+test('an expansion over the cap keeps the current map and offers a narrower view', async t => {
+  const { page, errors } = await open(t);
+  const nodes = Array.from({ length: 94 }, (_, i) => ({ id: `wide/file-${i}.ts` }));
+  nodes.push({ id: 'other/leaf.ts' });
+  await page.route('**/api/analyze', route => route.fulfill({ json: { nodes, edges: [] } }));
+  await analyze(page, defaultRepo, true);
+  await arranged(page);
+  await tapFolder(page, 'wide');
+  await page.getByText(/Expanding wide would show 96 nodes/).waitFor();
+  assert.equal((await canvasState(page)).nodes.length, 2);
+  await page.getByRole('button', { name: 'Focus this folder' }).click();
+  await page.getByRole('button', { name: 'Open files view' }).waitFor();
+  assert.equal(await page.locator('.graph-surface canvas').count(), 0);
+  await search(page, 'wide/file-93.ts');
+  await arranged(page);
+  assert.deepEqual((await canvasState(page)).nodes.map(node => node.id), ['\0directory:wide', 'wide/file-93.ts']);
+  assert.deepEqual(errors, []);
+});
+
+test('measure the pinned and synthetic directory layouts', {
+  skip: !process.env.COCKPIT_OVERVIEW_BENCHMARK,
+  timeout: 120_000,
+}, async t => {
+  const corpus = require('../../server/test/corpus.json');
+  const { checkout } = require('../../server/scripts/check-corpus');
+  const { syntheticBundle } = require('../../server/scripts/measure-performance');
+  const largest = [...corpus].sort((a, b) => b.expected.files - a.expected.files)[0];
+  const temp = await mkdtemp(join(tmpdir(), 'cockpit-overview-benchmark-'));
+  t.after(() => rm(temp, { recursive: true, force: true, maxRetries: 3 }));
+  const checkoutPath = await mkdtemp(join(temp, 'repo-'));
+  const pinnedZip = join(temp, 'pinned.zip');
+  const syntheticZip = join(temp, 'synthetic.zip');
+  await checkout(largest, checkoutPath);
+  await promisify(execFile)('git', ['archive', '--format=zip', '-o', pinnedZip, 'HEAD'], { cwd: checkoutPath });
+  syntheticBundle(syntheticZip);
+
+  for (const [name, archive, expectedFiles] of [[largest.repo, pinnedZip, largest.expected.files], ['synthetic', syntheticZip, 2000]]) {
+    const form = new FormData();
+    form.set('bundle', new Blob([await readFile(archive)]), 'corpus.zip');
+    const response = await fetch(url + '/api/analyze-upload', { method: 'POST', body: form });
+    assert.equal(response.status, 200);
+    const graph = await response.json();
+    assert.equal(graph.nodes.filter(node => node.kind !== 'package').length, expectedFiles);
+    const samples = [];
+    for (let trial = 0; trial < 3; trial++) {
+      const { page, errors } = await open(t, { measureLayout: true });
+      try {
+        await page.route('**/api/analyze', route => route.fulfill({ json: graph }));
+        await analyze(page, defaultRepo, true);
+        await arranged(page);
+        await page.waitForFunction(() => window.overviewTimings.length === 1);
+        if (name === 'synthetic') await search(page, 'src/group-0/file-0.ts');
+        else await tapFolder(page, '_examples');
+        await arranged(page);
+        await page.waitForFunction(() => window.overviewTimings.length === 2);
+        const stages = await page.evaluate(() => window.overviewTimings);
+        assert.ok(stages[1].compounds > 0, 'The expanded layout must contain Cytoscape compound nodes.');
+        assert.deepEqual(errors, []);
+        samples.push(stages);
+      } finally {
+        await page.close();
+      }
+    }
+    console.log(JSON.stringify({ name, expectedFiles, samples }));
+  }
+});
 
 test('starts empty, blocks duplicate submissions and retains results through failure and retry', async t => {
   const { page, errors } = await open(t);
