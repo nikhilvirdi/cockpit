@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, type ReactNode } from 'react';
 import type { InputMode, View } from '../types';
 import type { ViewNode } from '../graphView';
 import type { Theme } from '../theme';
@@ -32,13 +32,14 @@ interface Props {
   onOpenExport: () => void;
   hideTests: boolean;
   onToggleHideTests: () => void;
+  orientation?: ReactNode;
 }
 
 export default function Sidebar({
   theme, onToggleTheme, onSelectTheme, inputMode, loading, onInputMode, onAnalyze, onFolder,
   view, onView, search, onSearch, results, moreResults, onFocus,
   cycles, cycle, onCycle, onZoomIn, onZoomOut, onFit, onResetLayout,
-  hasGraph, onOpenExport, hideTests, onToggleHideTests,
+  hasGraph, onOpenExport, hideTests, onToggleHideTests, orientation,
 }: Props) {
   const sunRef = useRef<SunIconHandle>(null);
   const moonRef = useRef<MoonIconHandle>(null);
@@ -194,6 +195,7 @@ export default function Sidebar({
           {moreResults && <p>Refine your search for more results.</p>}
         </div>
       )}
+      {orientation}
     </aside>
   );
 }

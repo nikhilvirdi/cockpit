@@ -14,8 +14,19 @@ import tomllib
 import jedi
 
 
+def is_main_guard(node):
+    match node:
+        case ast.If(test=ast.Compare(left=ast.Name(id="__name__"), ops=[ast.Eq()], comparators=[ast.Constant(value="__main__")])):
+            return True
+        case ast.If(test=ast.Compare(left=ast.Constant(value="__main__"), ops=[ast.Eq()], comparators=[ast.Name(id="__name__")])):
+            return True
+        case _:
+            return False
+
+
 def analyze(root):
-    result = dict(version=1, tool="jedi 0.19.2", files=[], fileSkips=[], callables=[], dependencies=[], dependencyIssues=[], externalImports=[], calls=[], diagnostics=[])
+    result = dict(version=1, tool="jedi 0.19.2", files=[], fileSkips=[], callables=[], dependencies=[], dependencyIssues=[],
+                  externalImports=[], calls=[], diagnostics=[], entryPoints=[])
     projects = {}
     configurations_by_file = {}
     packages_by_file = {}
@@ -200,6 +211,8 @@ def analyze(root):
 
     for file, (_, tree, rows, tokens) in scripts.items():
         Declarations(file, rows, tokens).visit(tree)
+        if any(is_main_guard(statement) for statement in tree.body):
+            result["entryPoints"].append(file)
 
     for file, (script, tree, rows, tokens) in scripts.items():
         tokens_by_line = defaultdict(list)

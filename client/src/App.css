@@ -185,6 +185,13 @@ small { color: var(--muted); }
   border-color: #000000;
 }
 .search-results { margin-top: 8px; font-size: 12px; }
+.start-here { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 12px; display: grid; gap: 7px; }
+.start-here h2 { font: 600 15px var(--heading); }
+.start-here summary { cursor: pointer; }
+.start-here p { padding: 4px 0; }
+.start-here .node-link { overflow-wrap: anywhere; }
+.start-here-cycles { display: grid; gap: 4px; }
+.start-here-cycles button { justify-self: start; }
 .search-results p { padding: 7px 3px; color: var(--muted); }
 .search-results ul, .relation-list, .evidence-list { list-style: none; margin: 0; padding: 0; }
 .search-results li + li { border-top: 1px solid var(--border); }
@@ -491,6 +498,7 @@ small { color: var(--muted); }
   .source-controls { padding: 0; border: 0; }
   .explorer-controls { padding: 0; }
   .search-results { grid-column: 1 / -1; margin: 0; }
+  .start-here { grid-column: 1 / -1; }
   .dependency-inspector { width: 100%; max-height: 31dvh; border-left: 0; border-top: 1px solid var(--border); }
   .inspector-body { padding-top: 6px; }
   .view-actions { max-width: 53%; }

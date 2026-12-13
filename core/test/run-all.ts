@@ -3,8 +3,9 @@ import './analysis.test';
 import './symbolUsage.test';
 import './functionGraph.test';
 import { testNative } from './native.test';
+import { testEntryPoints } from './entryPoints.test';
 
-void testNative().catch(error => {
+void testNative().then(testEntryPoints).catch(error => {
   console.error(error);
   process.exitCode = 1;
 });

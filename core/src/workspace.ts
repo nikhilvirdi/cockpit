@@ -9,6 +9,7 @@ import { emptyNative, NativeAnalysisError, normalizeNative } from './native';
 import type { NativeGraph, NativeLanguage, NativeProvider } from './native';
 import type { AnalyzedGraph, FunctionGraph, GraphEdge, GraphNode, LanguageCoverage } from './types';
 import { languageCoverage } from './coverage';
+import { packageEntryPoints } from './entryPoints';
 
 function merge(base: AnalyzedGraph, results: NativeGraph[], failedJs: LanguageCoverage[], signal?: AbortSignal): AnalyzedGraph {
   if (!results.length && !failedJs.length) return base;
@@ -65,10 +66,15 @@ export async function analyzeWorkspace(root: string, options: {
   options.signal?.throwIfAborted();
   const exclusions = exclusionReport();
   exclusions.merge(options.initialExclusions ?? []);
-  const paths = walkDirectory(workspace, isSourceFile, exclusions.add).sort();
+  const paths = walkDirectory(workspace, name => name === 'package.json' || isSourceFile(name), exclusions.add).sort();
+  const manifests: string[] = [];
   const groups = new Map<NativeLanguage, GraphNode[]>();
   const scriptNodes: GraphNode[] = [];
   for (const file of paths) {
+    if (path.basename(file) === 'package.json') {
+      manifests.push(file);
+      continue;
+    }
     const mode = languageOf(file);
     if (!mode) continue;
     const id = toPosixPath(path.relative(workspace, file));
@@ -129,6 +135,15 @@ export async function analyzeWorkspace(root: string, options: {
   }
   options.signal?.throwIfAborted();
   const graph = merge(base, results, failedJs, options.signal);
+  const reportedNative = new Set(results.flatMap(result => result.entryPoints
+    ? result.coverage.filter(item => item.status !== 'failed').map(item => item.language) : []));
+  const scriptEntries = await packageEntryPoints(workspace, manifests, base.nodes, options.signal);
+  options.signal?.throwIfAborted();
+  graph.entryPoints = {
+    files: [...new Set([...scriptEntries, ...results.flatMap(result => result.entryPoints ?? [])])].sort(),
+    unavailable: (graph.languageCoverage ?? []).filter(({ language, status }) => status === 'failed'
+      || (language !== 'javascript' && language !== 'typescript' && !reportedNative.has(language))).map(item => item.language),
+  };
   const skipped = exclusions.groups();
   return skipped.length ? { ...graph, exclusions: skipped } : graph;
 }

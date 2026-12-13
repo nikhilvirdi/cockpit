@@ -125,6 +125,11 @@ export function readGraph(value: unknown): GraphData {
       }), diagnostics: array(item.diagnostics).filter(string),
       ...(string(item.failureCode) && { failureCode: item.failureCode }) }] : []);
   const rawSource = value.source;
+  const entryPoints = object(value.entryPoints) ? {
+    files: [...new Set(array(value.entryPoints.files).filter((file): file is string =>
+      string(file) && nodes.has(file) && nodes.get(file)?.kind !== 'package'))],
+    unavailable: [...new Set(array(value.entryPoints.unavailable).filter(isLanguage))],
+  } : undefined;
   const source: GraphData['source'] = object(rawSource) && rawSource.kind === 'github'
     && typeof rawSource.url === 'string' && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(rawSource.url)
     && typeof rawSource.commit === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(rawSource.commit)
@@ -139,7 +144,7 @@ export function readGraph(value: unknown): GraphData {
     return kind ? [{ kind, count: item.count, examples: array(item.examples).filter(string).slice(0, 5) }] : [];
   });
   return { nodes: [...nodes.values()], edges, analysis: { cycles }, symbolUsage, dependencyIssues, externalImports,
-    functionGraph: readFunctionGraph(value.functionGraph), languageCoverage, source, sourceExcerpts, exclusions };
+    functionGraph: readFunctionGraph(value.functionGraph), languageCoverage, entryPoints, source, sourceExcerpts, exclusions };
 }
 
 export async function analyze(response: Promise<Response>): Promise<GraphData> {

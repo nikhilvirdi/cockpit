@@ -24,6 +24,7 @@ export interface NativeGraph {
   externalImports: ExternalImport[];
   functions: FunctionGraph;
   coverage: LanguageCoverage[];
+  entryPoints?: string[];
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -65,7 +66,8 @@ export function readNativeResult(bytes: Uint8Array, language: NativeLanguage) {
   }
   return { files: rows(raw.files), fileSkips: rows(raw.fileSkips), packages: rows(raw.packages), callables: rows(raw.callables),
     dependencies: rows(raw.dependencies), dependencyIssues: rows(raw.dependencyIssues), externalImports: rows(raw.externalImports),
-    calls: rows(raw.calls), diagnostics: rows(raw.diagnostics) };
+    calls: rows(raw.calls), diagnostics: rows(raw.diagnostics),
+    entryPoints: Object.hasOwn(raw, 'entryPoints') ? rows(raw.entryPoints) : undefined };
 }
 
 export function normalizeNative(root: string, language: NativeLanguage, files: GraphNode[], output: NativeOutput): NativeGraph {
@@ -274,6 +276,8 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
     edge.evidence = edge.sites.map(site => site.at);
   }
   result.nodes = [...nodes.values()];
+  if (input.entryPoints) result.entryPoints = [...new Set(input.entryPoints.filter((file): file is string =>
+    typeof file === 'string' && verified.has(file)))].sort();
   result.edges = [...edges.values()];
   result.functions.nodes = [...declarations.values()];
   result.functions.edges = [...callEdges.values()];

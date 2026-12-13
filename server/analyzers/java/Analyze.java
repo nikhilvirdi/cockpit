@@ -62,6 +62,18 @@ public final class Analyze {
         return owner.flatMap(TypeDeclaration::getFullyQualifiedName).filter(ambiguousTypes::contains).isPresent();
     }
 
+    private boolean isEntryPoint(MethodDeclaration method) {
+        if (!method.getNameAsString().equals("main") || !method.isPublic() || !method.isStatic()
+            || !method.getType().isVoidType() || method.getBody().isEmpty() || method.getParameters().size() != 1
+            || ambiguous(method)) return false;
+        var parameter = method.getParameter(0);
+        try {
+            return parameter.getType().resolve().describe().equals(parameter.isVarArgs() ? "java.lang.String" : "java.lang.String[]");
+        } catch (RuntimeException unresolved) {
+            return false;
+        }
+    }
+
     private List<?> caller(Node node) {
         for (Node parent = node.getParentNode().orElse(null); parent != null; parent = parent.getParentNode().orElse(null)) {
             if (parent instanceof LambdaExpr) return null;
@@ -347,9 +359,16 @@ public final class Analyze {
             if (expired()) break;
             inspect(unit);
         }
-        return Map.of("version", 1, "tool", "javaparser 3.27.1", "files", files, "fileSkips", fileSkips.stream().distinct().toList(), "callables", callables,
-            "dependencies", dependencies, "dependencyIssues", dependencyIssues, "externalImports", externalImports,
-            "calls", calls, "diagnostics", diagnostics);
+        Set<String> entryPoints = new TreeSet<>();
+        for (CompilationUnit unit : units) {
+            if (expired()) break;
+            if (unit.findFirst(MethodDeclaration.class, this::isEntryPoint).isPresent()) entryPoints.add(relative(unit));
+        }
+        return Map.ofEntries(Map.entry("version", 1), Map.entry("tool", "javaparser 3.27.1"), Map.entry("files", files),
+            Map.entry("fileSkips", fileSkips.stream().distinct().toList()), Map.entry("callables", callables),
+            Map.entry("dependencies", dependencies), Map.entry("dependencyIssues", dependencyIssues),
+            Map.entry("externalImports", externalImports), Map.entry("calls", calls), Map.entry("diagnostics", diagnostics),
+            Map.entry("entryPoints", entryPoints));
     }
 
     public static void main(String[] args) throws Exception {

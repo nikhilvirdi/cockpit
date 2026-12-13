@@ -142,6 +142,7 @@ export interface AnalyzedGraph extends DependencyGraph {
   analysis: AnalysisResult;
   symbolUsage: SymbolUsageItem[];
   functionGraph: FunctionGraph;
+  entryPoints?: { files: string[]; unavailable: Language[] };
   languageCoverage?: LanguageCoverage[];
   source?: AnalysisSource;
   sourceExcerpts?: Record<string, string>;

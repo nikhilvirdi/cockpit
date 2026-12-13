@@ -11,6 +11,8 @@ import { EDGE_LIMIT, edgeKey, indexGraphs, languageName, location, NODE_LIMIT, p
 import Sidebar from './components/Sidebar';
 import FileInspector from './components/FileInspector';
 import ExportPopover from './components/ExportPopover';
+import StartHere from './components/StartHere';
+import { topFanIn } from './orientation';
 import { applyTheme, getStoredTheme, type Theme } from './theme';
 import { isTestPath } from './testFiles';
 import readme from '../../README.md?raw';
@@ -83,6 +85,7 @@ export default function App() {
   useEffect(() => () => { activeRequest.current?.controller.abort(); }, []);
 
   const indexed = useMemo(() => indexGraphs(graph ?? emptyGraph), [graph]);
+  const fanIn = useMemo(() => topFanIn(indexed.files), [indexed.files]);
   const index = view === 'functions' ? indexed.functions : indexed.files;
   const state = view === 'functions' ? functionState : fileState;
   const setState = view === 'functions' ? setFunctionState : setFileState;
@@ -221,12 +224,27 @@ export default function App() {
 
   function focusInOverview(id: string) {
     const outsideCycle = currentCycle && !currentCycle.includes(id);
-    const tree = outsideCycle ? directoryTree(indexed.files, hideTests) : directories;
+    const revealTest = hideTests && isTestPath(id);
+    const tree = outsideCycle || revealTest ? directoryTree(indexed.files, hideTests && !revealTest,
+      !outsideCycle && currentCycle ? new Set(currentCycle) : undefined) : directories;
     const scope = revealDirectoryFile(tree, directoryScope, id);
     if (!scope) return;
     if (outsideCycle) setCycle('');
+    if (revealTest) setHideTests(false);
     changeScope(scope);
     setFileState({ ...overview, focus: id, selection: { kind: 'node', id } });
+    setView('overview');
+  }
+
+  function focusCycle(index: number) {
+    const members = graph?.analysis.cycles[index];
+    if (!members) return;
+    const revealTests = hideTests && members.some(isTestPath);
+    const tree = directoryTree(indexed.files, hideTests && !revealTests, new Set(members));
+    const scope = { expanded: new Set([...tree.ancestors.values()].flat()) };
+    if (revealTests) setHideTests(false);
+    setCycle(String(index));
+    changeScope(projectDirectories(tree, scope).limited ? repositoryScope : scope);
     setView('overview');
   }
 
@@ -523,6 +541,8 @@ export default function App() {
           onOpenExport={() => setIsExportOpen(true)}
           hideTests={hideTests}
           onToggleHideTests={toggleHideTests}
+          orientation={graph && <StartHere fanIn={fanIn} entries={graph.entryPoints} cycles={graph.analysis.cycles}
+            onFile={focusInOverview} onCycle={focusCycle} />}
         />
         <main className="graph-workspace" aria-label={title}>
           <h1 className="sr-only">{title}</h1>

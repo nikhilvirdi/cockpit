@@ -273,6 +273,37 @@ test('measure the pinned and synthetic directory layouts', {
   }
 });
 
+test('Start here uses full graph counts and focuses entry points and cycles in the overview', async t => {
+  const { page, errors } = await open(t);
+  const root = await mkdtemp(join(tmpdir(), 'cockpit-start-here-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'apps'));
+  await mkdir(join(root, 'lib'));
+  await writeFile(join(root, 'package.json'), JSON.stringify({ bin: './apps/run.ts' }));
+  await writeFile(join(root, 'apps', 'run.ts'), "import '../lib/a'; export {};\n");
+  await writeFile(join(root, 'lib', 'a.ts'), "import './b'; export {};\n");
+  await writeFile(join(root, 'lib', 'b.ts'), "import './a'; export {};\n");
+  const graph = await chooseFolder(page, root, true);
+  assert.deepEqual(graph.entryPoints, { files: ['apps/run.ts'], unavailable: [] });
+  const panel = page.getByRole('region', { name: 'Start here' });
+  await panel.getByText('Files with the most dependents').click();
+  await panel.getByRole('button', { name: /lib\/a\.ts.*2 dependents/ }).click();
+  await page.getByRole('complementary', { name: 'File inspector' }).waitFor();
+  await panel.getByText('Entry points (1)').click();
+  await panel.getByRole('button', { name: 'apps/run.ts', exact: true }).click();
+  await arranged(page);
+  assert.equal(await page.locator('.graph-surface').evaluate(element => {
+    return element._cyreg.cy.getElementById('node:apps/run.ts').parent().data('canonicalId');
+  }), '\0directory:apps');
+  await panel.getByText('Dependency cycles (1 group)').waitFor();
+  await panel.getByRole('button', { name: 'Largest cycle (2 files)' }).click();
+  await arranged(page);
+  const cycle = await canvasState(page);
+  assert.deepEqual(cycle.nodes.filter(node => !node.id.startsWith('\0')).map(node => node.id).sort(), ['lib/a.ts', 'lib/b.ts']);
+  assert.equal(cycle.edges.length, 2);
+  assert.deepEqual(errors, []);
+});
+
 test('starts empty, blocks duplicate submissions and retains results through failure and retry', async t => {
   const { page, errors } = await open(t);
   const frame = page.locator('.canvas-frame');

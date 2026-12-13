@@ -24,6 +24,7 @@ type result struct {
 	Files            [][]any  `json:"files"`
 	FileSkips        [][]any  `json:"fileSkips"`
 	Callables        [][]any  `json:"callables"`
+	EntryPoints      []string `json:"entryPoints"`
 	Packages         [][]any  `json:"packages"`
 	Dependencies     [][]any  `json:"dependencies"`
 	DependencyIssues [][]any  `json:"dependencyIssues"`
@@ -314,6 +315,11 @@ func main() {
 					}
 					caller := location(function.Pos(), function.End())
 					out.Callables = append(out.Callables, []any{caller, name, kind})
+					if tree.Name.Name == "main" && name == "main" && function.Recv == nil && !pkg.IllTyped &&
+						function.Type.TypeParams == nil && function.Type.Params.NumFields() == 0 &&
+						function.Type.Results.NumFields() == 0 && !strings.HasSuffix(file, "_test.go") {
+						out.EntryPoints = append(out.EntryPoints, file)
+					}
 					ast.Inspect(function.Body, func(node ast.Node) bool {
 						if _, nested := node.(*ast.FuncLit); nested {
 							return false

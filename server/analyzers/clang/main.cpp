@@ -37,6 +37,7 @@ struct Output {
   json::Array fileSkips;
   std::vector<Call> calls;
   std::set<std::string> diagnostics;
+  std::set<std::string> entryPoints;
 
   std::string relative(llvm::StringRef name) const {
     if (name.empty()) return {};
@@ -156,6 +157,7 @@ public:
       auto file = at[0].getAsString()->str();
       auto mode = source.lang.CPlusPlus ? "cpp" : "c";
       source.out.files[file].insert(mode);
+      if (decl->isMain()) source.out.entryPoints.insert(file);
       std::string kind = "function";
       if (isa<CXXConstructorDecl>(decl)) kind = "constructor";
       else if (auto *method = dyn_cast<CXXMethodDecl>(decl)) kind = method->isStatic() ? "static-method" : "method";
@@ -409,8 +411,10 @@ int main(int argc, char **argv) {
       call.ambiguous ? json::Value("ambiguous") : nullptr});
   }
   for (const auto &message : out.diagnostics) diagnostics.push_back(message);
+  json::Array entryPoints;
+  for (const auto &file : out.entryPoints) entryPoints.push_back(file);
   llvm::outs() << json::Value(json::Object{{"version", 1}, {"tool", "clang 19.1.7"}, {"files", std::move(files)},
     {"callables", std::move(callables)}, {"dependencies", std::move(out.includes)}, {"calls", std::move(calls)},
     {"dependencyIssues", std::move(out.dependencyIssues)}, {"fileSkips", std::move(out.fileSkips)},
-    {"diagnostics", std::move(diagnostics)}}) << "\n";
+    {"diagnostics", std::move(diagnostics)}, {"entryPoints", std::move(entryPoints)}}) << "\n";
 }

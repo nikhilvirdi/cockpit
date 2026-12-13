@@ -162,6 +162,47 @@ test('an HTTP disconnect removes the live analyzer container and both workspaces
   }
 });
 
+test('native entry points require explicit program declarations', {
+  skip: !process.env.COCKPIT_TEST_ANALYZER_IMAGE,
+}, async t => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-entry-test-'));
+  t.after(() => fs.rm(temp, { recursive: true, force: true }));
+  const root = path.join(temp, 'src');
+  const output = path.join(temp, 'output');
+  await fs.mkdir(output);
+  const sources = {
+    'go/go.mod': 'module example.com/entry\ngo 1.26\n',
+    'go/main.go': 'package main\nfunc main() {}\n',
+    'go/helper.go': 'package main\nfunc helper() {}\n',
+    'go/library/lib.go': 'package library\nfunc main() {}\n',
+    'python/run.py': 'if "__main__" == __name__:\n    pass\n',
+    'python/library.py': 'def nested():\n    if __name__ == "__main__":\n        pass\n',
+    'java/src/main/java/example/App.java': 'package example; public class App { public static void main(String[] args) {} }',
+    'java/src/main/java/example/Varargs.java': 'package example; class Varargs { public static void main(String... args) {} }',
+    'java/src/main/java/example/Library.java': 'package example; class Library { static void main(String[] args) {} public static void main(int[] args) {} }',
+    'c/main.c': 'int main(void) { return 0; }\n',
+    'cpp/main.cpp': 'int main() { return 0; }\n',
+    'cpp/library.cpp': 'namespace library { int main() { return 0; } }\n',
+  };
+  for (const [file, code] of Object.entries(sources)) {
+    const target = path.join(root, file);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, code);
+  }
+  const previous = process.env.COCKPIT_ANALYZER_IMAGE;
+  try {
+    process.env.COCKPIT_ANALYZER_IMAGE = process.env.COCKPIT_TEST_ANALYZER_IMAGE;
+    const graph = await require('@cockpit/core').analyzeWorkspace(root, { analyzeNative: nativeProvider(output) });
+    assert.deepEqual(graph.entryPoints, { files: [
+      'c/main.c', 'cpp/main.cpp', 'go/main.go', 'java/src/main/java/example/App.java',
+      'java/src/main/java/example/Varargs.java', 'python/run.py',
+    ], unavailable: [] });
+  } finally {
+    if (previous === undefined) delete process.env.COCKPIT_ANALYZER_IMAGE;
+    else process.env.COCKPIT_ANALYZER_IMAGE = previous;
+  }
+});
+
 test('Go resolves a nested module using its actual local replacement', {
   skip: !process.env.COCKPIT_TEST_ANALYZER_IMAGE
 }, async () => {

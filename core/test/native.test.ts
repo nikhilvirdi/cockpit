@@ -14,7 +14,8 @@ export async function testNative() {
     const caller = ['source.py', 1, 0, 1, 33];
     const site = ['source.py', 1, 27, 1, 33];
     const output = { bytes: Buffer.from(JSON.stringify({ version: 1, tool: 'jedi 0.19.2',
-      files: [['source.py', 'python']], callables: [[leaf, 'leaf', 'function'], [caller, 'call', 'function']],
+      files: [['source.py', 'python']], entryPoints: ['source.py', '../escape.py'],
+      callables: [[leaf, 'leaf', 'function'], [caller, 'call', 'function']],
       calls: [[site, caller, leaf, 'call'], [site, caller, leaf, 'call'],
         [['source.py', 1, 17, 1, 20], caller, null, 'call', 'Unknown target'],
         [['../escape.py', 0, 0, 0, 1], null, leaf, 'call'], [site, caller, ['source.py', 0, 0, 0, 1], 'call']] })),
@@ -25,6 +26,7 @@ export async function testNative() {
       throw new Error('Native-only analysis must not start JS/TS.');
     } };
     const graph = await analyzeWorkspace(root, options);
+    assert.deepEqual(graph.entryPoints, { files: ['source.py'], unavailable: [] });
     assert.deepEqual(await analyzeWorkspace(root, options), graph);
     assert.equal(scriptRuns, 0);
     assert.equal(graph.functionGraph.edges.length, 1);
@@ -41,6 +43,7 @@ export async function testNative() {
     assert.equal(stale.languageCoverage![0].status, 'failed');
     const missing = await analyzeWorkspace(root);
     assert.match(missing.languageCoverage![0].diagnostics.join(' '), /native analyzer image/);
+    assert.deepEqual(missing.entryPoints, { files: [], unavailable: ['python'] });
     const invalid = await analyzeWorkspace(root, { analyzeNative: async () => ({ ...output, bytes: Buffer.from('{') }) });
     assert.match(invalid.languageCoverage![0].diagnostics.join(' '), /invalid JSON/);
     await assert.rejects(analyzeWorkspace(root, { signal: AbortSignal.abort() }), { name: 'AbortError' });

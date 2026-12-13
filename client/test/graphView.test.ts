@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readGraph } from '../src/graphData.ts';
 import { directoryTree, projectDirectories, repositoryScope } from '../src/directoryOverview.ts';
+import { topFanIn } from '../src/orientation.ts';
 import { filterFileList } from '../src/folderScanner.ts';
 import { edgeKey, indexGraphs, location, NODE_LIMIT, projectGraph, resolutionCounts } from '../src/graphView.ts';
 
@@ -82,5 +83,21 @@ const expanded = projectDirectories(dense, { expanded: new Set(dense.folders.key
 assert.equal(expanded.nodes.length, 36);
 assert.equal(expanded.edges.length, 280);
 assert.equal(expanded.limited, true);
+
+const suppliers = Array.from({ length: 11 }, (_, i) => ({ id: `supplier-${String(i).padStart(2, '0')}.ts` }));
+const orientation = readGraph({ nodes: [...suppliers, { id: 'app.ts' }, { id: 'app.test.ts' }, { id: 'package:s', kind: 'package' }],
+  edges: [...suppliers.map(target => ({ from: 'app.ts', to: target.id })), { from: 'app.test.ts', to: 'supplier-02.ts' },
+    { from: 'app.test.ts', to: 'supplier-02.ts' }, { from: 'supplier-02.ts', to: 'supplier-02.ts' },
+    { from: 'package:s', to: 'supplier-02.ts' }, { from: 'app.ts', to: 'package:s' }],
+  entryPoints: { files: ['app.ts', 'app.ts', 'package:s', 'missing.ts'], unavailable: ['python', 'unknown'] },
+});
+assert.deepEqual(orientation.entryPoints, { files: ['app.ts'], unavailable: ['python'] });
+const fanIn = topFanIn(indexGraphs(orientation).files);
+assert.equal(fanIn.length, 10);
+assert.deepEqual(fanIn.slice(0, 3), [{ file: 'supplier-02.ts', count: 2 }, { file: 'supplier-00.ts', count: 1 },
+  { file: 'supplier-01.ts', count: 1 }]);
+assert.ok(!fanIn.some(item => item.file === 'supplier-10.ts'));
+assert.deepEqual(topFanIn(indexGraphs(readGraph({ nodes: [{ id: 'alone.ts' }], edges: [] })).files),
+  [{ file: 'alone.ts', count: 0 }]);
 console.log('Graph projection and response validation passed.');
 

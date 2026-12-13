@@ -74,6 +74,20 @@ The client receives the completed graph and evidence. It derives visible subgrap
 
 The default overview groups the full filtered file graph by repository directories. Directory chains with no files or sibling directories share a label. Expanded folders are Cytoscape compounds laid out by the ELK worker. A link between visible groups carries the count and evidence of its underlying dependencies. Links within a collapsed group appear when the relevant folders are opened. The overview checks the visible node and edge caps after aggregation and offers a narrower scope when an expansion would exceed them.
 
+#### Start here
+
+The orientation panel uses the full file index before display filters. It lists up to ten files, ordered by distinct incoming files and then path. Package nodes and self-links are excluded from these counts. It reports the number of cycle groups and the size of the largest group. Selecting a file opens its ancestor folders. Selecting the largest cycle filters the overview to that group and expands its folders when it fits. Selecting a hidden test file or a cycle containing one reveals test files.
+
+Entry points require explicit source or package evidence. The panel shows each file once. Native languages with unavailable analysis or an image that lacks entry-point reporting are named in the panel.
+
+| Language | Entry-point rule |
+|---|---|
+| JavaScript and TypeScript | A `package.json` `main` or `bin` target names an exact analyzed source file inside that package. Both the string and map forms of `bin` are supported. Invalid manifests, generated targets, and indirect resolution are omitted. |
+| Go | A non-test file in a type-checked `package main` declares a top-level `func main()` with a body and no parameters or results. |
+| Python | A module-level `if` compares `__name__` directly to the literal `"__main__"` with `==`, in either operand order. |
+| Java | A unique project type declares `public static void main` with a body and a single `java.lang.String[]` or `java.lang.String...` parameter. |
+| C and C++ | Clang recognizes a definition of the program `main` in a translation unit without compiler errors under the active settings. |
+
 ### Input Acquisition and Workspace Handling
 
 #### Public GitHub Repository
