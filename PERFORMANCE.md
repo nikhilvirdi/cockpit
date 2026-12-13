@@ -1,0 +1,45 @@
+# Performance envelope
+
+Measured 13 December 2026 on Windows 11 build 26300 with an Intel Core i5-13420H (12 logical CPUs), 15.6 GiB RAM, and Node.js 24.19.0. The Docker Desktop Linux engine was version 29.9.3 with 12 CPUs, 7.6 GiB RAM, and cgroup v2. Analyzer limits were 2 CPUs, 1 GiB RAM, 128 processes, and 45 seconds per container.
+
+Each workload ran once, serially, against a fresh Cockpit server process. The HTTP timer starts with the ZIP upload and stops after the entire JSON body arrives. That includes extraction, source discovery, graph analysis, native snapshots and containers where needed, excerpts, cleanup, and serialization. Git fetch and checkout are timed separately. ZIP creation, browser layout, and server startup are outside the HTTP timer.
+
+The server peak is the Node process's maximum RSS. Native peak is the container's cgroup `memory.peak`, which also accounts for charged file cache. These peaks measure different processes and may occur at different times. The Clang container serves both C and C++ in one run. JS/TS runs inside Node, so it has no separate container measurement.
+
+| Workload | Primary language | Graph files | Pinned checkout (s) | HTTP pipeline (s) | Server peak (MiB) | Native peak (MiB) |
+|---|---|---:|---:|---:|---:|---:|
+| sindresorhus/p-limit | JavaScript | 5 | 1.58 | 1.00 | 329 | |
+| unjs/ufo | TypeScript | 7 | 1.43 | 0.60 | 208 | |
+| go-chi/chi | Go | 91 | 1.37 | 5.30 | 121 | 597 |
+| pallets/itsdangerous | Python | 15 | 1.61 | 9.32 | 109 | 100 |
+| stleary/JSON-java | Java | 86 | 1.56 | 6.37 | 180 | 261 |
+| benhoyt/inih | C and C++ | 14 | 1.61 | 2.23 | 110 | 132 |
+| Synthetic workspace | TypeScript | 2,000 | | 3.39 | 350 | |
+
+The synthetic ZIP holds 2,000 TypeScript modules and one `tsconfig.json`. It produces 1,900 file dependency edges and 1,900 call edges. Every row returned the expected graph counts. Go, Java, and Clang reported partial coverage. These single-run figures describe the listed workloads and depend on machine load and cache state.
+
+## Current limits
+
+| Limit | What happens when exceeded |
+|---|---|
+| 5,000 entries (`MAX_FILE_COUNT`) | The API returns HTTP 413. For ZIPs, the count includes explicit directory entries. Git checks the recursive tree before checkout. |
+| 50 MiB (`MAX_UPLOAD_SIZE`, bytes) | The API returns HTTP 413 if the compressed ZIP, expanded ZIP, or Git tree bytes exceed the limit. The Git pack has its own check at twice this limit. |
+| 90 nodes and 260 edges | Cockpit caps the interactive graph projection and shows a status message when it omits results. Search and the inspector still access the full returned graph. |
+
+## Reproduce
+
+Build core and use the trusted local `cockpit-direct:dev` image from the same checkout. On a cgroup v2 Docker engine, run these PowerShell commands from the repository root.
+
+```powershell
+npm -w core run build
+docker build --pull=false --file server/scripts/performance.Dockerfile --tag cockpit-direct:performance server/scripts
+$env:COCKPIT_ANALYZER_IMAGE = (docker image inspect cockpit-direct:performance --format '{{.Id}}').Trim()
+node server/scripts/measure-performance.js
+```
+
+The profiling image wraps the existing analyzers to read the container peak before exit. Use the usual analyzer image when starting Cockpit.
+
+## Bottlenecks to investigate
+
+- Python had the slowest HTTP pipeline despite only 15 graph files. Time container startup, snapshot copying, and Python analysis separately before deciding where to optimize.
+- Go had the highest native peak at 597 MiB. Measure cold package loading separately before tuning the Go memory budget.
