@@ -1,5 +1,6 @@
 import type { CallableNode, FunctionGraph, GraphData, Language, LanguageCoverage, PresentedFunctionGraph, SourceRange } from './types';
 import { exclusionKinds, type AnalysisExclusion } from '../../core/src/exclusions';
+import { skipReasons } from '../../core/src/coverage';
 
 function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -105,9 +106,15 @@ export function readGraph(value: unknown): GraphData {
       note: string(item.note) ? item.note : undefined }] : []);
   const languageCoverage = array(value.languageCoverage).flatMap<LanguageCoverage>(item => object(item)
     && isLanguage(item.language) && string(item.root) && string(item.analyzer)
-    && (item.status === 'complete' || item.status === 'partial' || item.status === 'unavailable')
-    ? [{ language: item.language, root: item.root, analyzer: item.analyzer, status: item.status,
-      diagnostics: array(item.diagnostics).filter(string) }] : []);
+    && (item.status === 'complete' || item.status === 'partial' || item.status === 'failed' || item.status === 'unavailable')
+    ? [{ language: item.language, root: item.root, analyzer: item.analyzer, status: item.status === 'unavailable' ? 'failed' : item.status,
+      filesDiscovered: number(item.filesDiscovered) ? item.filesDiscovered : 0,
+      filesAnalyzed: number(item.filesAnalyzed) ? item.filesAnalyzed : 0,
+      skippedGroups: array(item.skippedGroups).flatMap(group => {
+        if (!object(group) || !number(group.count) || !group.count) return [];
+        const reason = skipReasons.find(reason => reason === group.reason);
+        return reason ? [{ reason, count: group.count, examples: array(group.examples).filter(string).slice(0, 5) }] : [];
+      }), diagnostics: array(item.diagnostics).filter(string) }] : []);
   const rawSource = value.source;
   const source: GraphData['source'] = object(rawSource) && rawSource.kind === 'github'
     && typeof rawSource.url === 'string' && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(rawSource.url)

@@ -255,10 +255,11 @@ async function runTests() {
     assert.strictEqual(mixedResponse.status, 200);
     const mixed = await mixedResponse.json();
     assert.strictEqual(mixed.languageCoverage.length, 7);
-    assert.ok(mixed.languageCoverage.some(item => item.language === 'python' && item.status === 'unavailable'));
+    assert.ok(mixed.languageCoverage.some(item => item.language === 'python' && item.status === 'failed'));
     function assertUnavailable(graph) {
       assert.ok(graph.languageCoverage.some(item => item.language === 'python'
-        && item.status === 'unavailable' && item.diagnostics.some(message => message.includes('native analyzer image'))));
+        && item.status === 'failed' && item.filesAnalyzed === 0 && item.filesDiscovered > 0
+        && item.diagnostics.some(message => message.includes('native analyzer image'))));
       assert.ok(!graph.nodes.some(node => node.kind === 'package'));
       assert.deepStrictEqual(graph.edges.map(({ from, to }) => ({ from, to })), [{ from: 'main.ts', to: 'helper.ts' }]);
       assert.ok(graph.functionGraph.nodes.length > 0);
@@ -294,8 +295,10 @@ async function runTests() {
           assert.strictEqual(result.status, 200);
           const graph = await result.json();
           for (const lang of ['c', 'cpp', 'go', 'java', 'python']) {
-            assert.ok(graph.languageCoverage.some(item => item.language === lang && item.status === 'partial'),
-              JSON.stringify(graph.languageCoverage));
+            const coverage = graph.languageCoverage.find(item => item.language === lang);
+            assert.ok(coverage && coverage.status !== 'failed', JSON.stringify(graph.languageCoverage));
+            assert.equal(coverage.filesDiscovered, coverage.filesAnalyzed + coverage.skippedGroups.reduce((sum, group) => sum + group.count, 0));
+            assert.equal(coverage.status, coverage.skippedGroups.every(group => group.reason === 'excluded') ? 'complete' : 'partial');
           }
           assert.ok(graph.edges.some(edge => edge.from === 'go/main.go' && edge.kind === 'import'));
           const java = graph.edges.find(edge => edge.from === 'java/src/app/Runner.java' && edge.kind === 'import');

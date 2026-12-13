@@ -34,6 +34,7 @@ struct Output {
   std::map<std::string, std::map<std::string, std::pair<json::Array, std::pair<std::string, std::string>>>> definitions;
   json::Array includes;
   json::Array dependencyIssues;
+  json::Array fileSkips;
   std::vector<Call> calls;
   std::set<std::string> diagnostics;
 
@@ -339,7 +340,11 @@ int main(int argc, char **argv) {
       out.diagnostics.insert("Clang reached its analysis budget before processing every translation unit.");
       break;
     }
-    if (flags == std::vector<std::string>{"--cockpit-ambiguous"}) continue;
+    const auto relative = file.lexically_relative(out.root).generic_string();
+    if (flags == std::vector<std::string>{"--cockpit-ambiguous"}) {
+      out.fileSkips.push_back(json::Array{relative, "unsupported"});
+      continue;
+    }
     auto configuration = configurationFiles.find(file);
     out.configuration = configuration == configurationFiles.end() ? "" : configuration->second;
     flags.insert(flags.end(), {"-fsyntax-only", "-fno-modules", "-resource-dir=/usr/lib/llvm-19/lib/clang/19"});
@@ -347,7 +352,10 @@ int main(int argc, char **argv) {
     tooling::ClangTool tool(db, {file.string()});
     IgnoringDiagConsumer quiet;
     tool.setDiagnosticConsumer(&quiet);
-    if (tool.run(&factory)) out.diagnostics.insert("Some Clang translation units could not be compiled with available metadata and headers.");
+    if (tool.run(&factory)) {
+      out.diagnostics.insert("Some Clang translation units could not be compiled with available metadata and headers.");
+      out.fileSkips.push_back(json::Array{relative, out.configuration.empty() ? "no-compile-db" : "parse-error"});
+    } else if (out.configuration.empty()) out.fileSkips.push_back(json::Array{relative, "no-compile-db"});
   }
   json::Array files, callables, calls, diagnostics;
   for (auto &[file, modes] : out.files) {
@@ -403,5 +411,6 @@ int main(int argc, char **argv) {
   for (const auto &message : out.diagnostics) diagnostics.push_back(message);
   llvm::outs() << json::Value(json::Object{{"version", 1}, {"tool", "clang 19.1.7"}, {"files", std::move(files)},
     {"callables", std::move(callables)}, {"dependencies", std::move(out.includes)}, {"calls", std::move(calls)},
-    {"dependencyIssues", std::move(out.dependencyIssues)}, {"diagnostics", std::move(diagnostics)}}) << "\n";
+    {"dependencyIssues", std::move(out.dependencyIssues)}, {"fileSkips", std::move(out.fileSkips)},
+    {"diagnostics", std::move(diagnostics)}}) << "\n";
 }

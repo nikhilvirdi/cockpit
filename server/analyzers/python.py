@@ -15,7 +15,7 @@ import jedi
 
 
 def analyze(root):
-    result = dict(version=1, tool="jedi 0.19.2", files=[], callables=[], dependencies=[], dependencyIssues=[], externalImports=[], calls=[], diagnostics=[])
+    result = dict(version=1, tool="jedi 0.19.2", files=[], fileSkips=[], callables=[], dependencies=[], dependencyIssues=[], externalImports=[], calls=[], diagnostics=[])
     projects = {}
     configurations_by_file = {}
     packages_by_file = {}
@@ -123,6 +123,7 @@ def analyze(root):
                 tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
             except (SyntaxError, UnicodeError, OSError, tokenize.TokenError):
                 report(f"Python could not parse {rel}.")
+                result["fileSkips"].append([rel, "parse-error"])
                 continue
             rows = source.split("\n")
             result["files"].append([rel, "python"])

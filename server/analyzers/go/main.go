@@ -22,6 +22,7 @@ type result struct {
 	Version          int      `json:"version"`
 	Tool             string   `json:"tool"`
 	Files            [][]any  `json:"files"`
+	FileSkips        [][]any  `json:"fileSkips"`
 	Callables        [][]any  `json:"callables"`
 	Packages         [][]any  `json:"packages"`
 	Dependencies     [][]any  `json:"dependencies"`
@@ -183,6 +184,21 @@ func main() {
 		for _, pkg := range project {
 			if len(pkg.Errors) > 0 || pkg.IllTyped {
 				diagnostics["Some Go packages have compiler errors or missing offline dependencies."] = true
+				for _, filename := range pkg.GoFiles {
+					if file := relative(filename); file != "" {
+						out.FileSkips = append(out.FileSkips, []any{file, "unsupported"})
+					}
+				}
+				for _, issue := range pkg.Errors {
+					if issue.Kind != packages.ParseError {
+						continue
+					}
+					for _, filename := range pkg.GoFiles {
+						if strings.HasPrefix(issue.Pos, filename+":") && relative(filename) != "" {
+							out.FileSkips = append(out.FileSkips, []any{relative(filename), "parse-error"})
+						}
+					}
+				}
 			}
 			if pkg.TypesInfo == nil {
 				continue

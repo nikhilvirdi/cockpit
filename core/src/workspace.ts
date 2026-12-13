@@ -8,6 +8,7 @@ import { languageOf } from './sourceKinds';
 import { emptyNative, NativeAnalysisError, normalizeNative } from './native';
 import type { NativeGraph, NativeLanguage, NativeProvider } from './native';
 import type { AnalyzedGraph, FunctionGraph, GraphEdge, GraphNode, LanguageCoverage } from './types';
+import { languageCoverage } from './coverage';
 
 function merge(base: AnalyzedGraph, results: NativeGraph[], failedJs: LanguageCoverage[], signal?: AbortSignal): AnalyzedGraph {
   if (!results.length && !failedJs.length) return base;
@@ -19,14 +20,9 @@ function merge(base: AnalyzedGraph, results: NativeGraph[], failedJs: LanguageCo
     moduleCalls: [...base.functionGraph.moduleCalls], unresolved: [...base.functionGraph.unresolved],
     diagnostics: [...base.functionGraph.diagnostics]
   };
-  const coverage: LanguageCoverage[] = [...failedJs];
+  const coverage: LanguageCoverage[] = [...(base.languageCoverage ?? []), ...failedJs];
   const dependencyIssues = [...(base.dependencyIssues ?? [])];
   const externalImports = [...(base.externalImports ?? [])];
-  const jsLanguages = new Set(base.nodes.filter(node => !node.language).map(node => languageOf(node.id)));
-  for (const language of jsLanguages) {
-    if (language !== 'javascript' && language !== 'typescript') continue;
-    coverage.push({ language, root: '.', analyzer: 'ts-morph', status: base.functionGraph.coverage, diagnostics: [] });
-  }
   for (const result of results) {
     coverage.push(...result.coverage);
     for (const issue of result.dependencyIssues) dependencyIssues.push(issue);
@@ -49,8 +45,9 @@ function merge(base: AnalyzedGraph, results: NativeGraph[], failedJs: LanguageCo
   functions.nodes.sort((a, b) => a.file.localeCompare(b.file) || a.declaration.startLine - b.declaration.startLine
     || a.declaration.startColumn - b.declaration.startColumn || a.id.localeCompare(b.id));
   functions.edges.sort((a, b) => a.id.localeCompare(b.id));
-  functions.coverage = coverage.every(item => item.status === 'unavailable') ? 'unavailable'
-    : coverage.every(item => item.status === 'complete') ? 'complete' : 'partial';
+  const functionCoverage = [base.functionGraph, ...results.map(result => result.functions)].filter(graph => graph.coverage !== 'unavailable');
+  functions.coverage = !functionCoverage.length ? 'unavailable'
+    : functionCoverage.every(graph => graph.coverage === 'complete') && !coverage.some(item => item.status === 'failed') ? 'complete' : 'partial';
   return { nodes, edges, symbolUsage: base.symbolUsage, analysis: { cycles: detectCycles(nodes, edges) },
     ...(externalImports.length && { externalImports: externalImports.sort((a, b) =>
       a.at.file.localeCompare(b.at.file) || a.at.startLine - b.at.startLine || a.at.startColumn - b.at.startColumn
@@ -90,11 +87,13 @@ export async function analyzeWorkspace(root: string, options: {
       if (language !== 'javascript' && language !== 'typescript') continue;
       const id = toPosixPath(path.relative(workspace, file));
       nodes.push({ id, path: id, language });
-      if (failedJs.some(item => item.language === language)) continue;
-      failedJs.push({ language, root: '.', analyzer: 'ts-morph', status: 'unavailable',
-        diagnostics: ['The TypeScript compiler could not analyze this workspace.'] });
     }
     if (!nodes.length) throw error;
+    for (const language of ['javascript', 'typescript'] as const) {
+      const discovered = nodes.filter(node => node.language === language).map(node => node.id);
+      if (discovered.length) failedJs.push(languageCoverage(language, 'ts-morph', discovered, new Set(), new Map(),
+        ['The TypeScript compiler could not analyze this workspace.'], true));
+    }
     base = { nodes, edges: [], analysis: { cycles: [] }, symbolUsage: [],
       functionGraph: { nodes: [], edges: [], moduleCalls: [], unresolved: [], diagnostics: [], coverage: 'unavailable' } };
   }

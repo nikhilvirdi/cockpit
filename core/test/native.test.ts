@@ -28,7 +28,7 @@ export async function testNative() {
     fs.writeFileSync(path.join(root, 'source.py'), content.replace('and leaf()', 'and fake()'));
     const stale = await analyzeWorkspace(root, options);
     assert.equal(stale.functionGraph.edges.length, 0);
-    assert.equal(stale.languageCoverage![0].status, 'unavailable');
+    assert.equal(stale.languageCoverage![0].status, 'failed');
     const missing = await analyzeWorkspace(root);
     assert.match(missing.languageCoverage![0].diagnostics.join(' '), /native analyzer image/);
     const invalid = await analyzeWorkspace(root, { analyzeNative: async () => ({ ...output, bytes: Buffer.from('{') }) });
@@ -52,8 +52,19 @@ export async function testNative() {
     const empty = JSON.parse(output.bytes.toString());
     empty.calls = [];
     const analyzed = await analyzeWorkspace(root, { analyzeNative: async () => ({ ...output, bytes: Buffer.from(JSON.stringify(empty)) }) });
-    assert.equal(analyzed.languageCoverage![0].status, 'partial');
+    assert.equal(analyzed.languageCoverage![0].status, 'complete');
+    assert.equal(analyzed.languageCoverage![0].filesAnalyzed, 1);
+    assert.equal(analyzed.languageCoverage![0].filesDiscovered, 1);
     assert.match(analyzed.languageCoverage![0].diagnostics.join(' '), /without finding confirmed relationships/);
+    for (const reason of ['excluded', 'parse-error', 'no-compile-db', 'unsupported']) {
+      const outcome = await analyzeWorkspace(root, { analyzeNative: async () => ({ ...output,
+        bytes: Buffer.from(JSON.stringify({ ...empty, fileSkips: [['source.py', reason]] })) }) });
+      const coverage = outcome.languageCoverage![0];
+      assert.equal(coverage.status, reason === 'excluded' ? 'complete' : 'partial');
+      assert.equal(coverage.filesDiscovered, 1);
+      assert.equal(coverage.filesAnalyzed, 0);
+      assert.deepEqual(coverage.skippedGroups, [{ reason, count: 1, examples: ['source.py'] }]);
+    }
     fs.writeFileSync(path.join(root, 'main.go'), 'package main\n');
     fs.writeFileSync(path.join(root, 'leaf.ts'), 'export function leaf() {}\n');
     fs.writeFileSync(path.join(root, 'main.ts'), 'import { leaf } from "./leaf"; export function run() { leaf(); }\n');
@@ -61,7 +72,7 @@ export async function testNative() {
       if (language === 'go') throw new NativeAnalysisError('analyzer_timeout', 'The isolated Go analyzer timed out.');
       return output;
     } });
-    assert.equal(mixed.languageCoverage!.find(row => row.language === 'go')?.status, 'unavailable');
+    assert.equal(mixed.languageCoverage!.find(row => row.language === 'go')?.status, 'failed');
     assert.match(mixed.languageCoverage!.find(row => row.language === 'go')!.diagnostics[0], /timed out/);
     assert.equal(mixed.functionGraph.edges.length, 2);
     assert.ok(mixed.edges.some(edge => edge.from === 'main.ts' && edge.to === 'leaf.ts'));

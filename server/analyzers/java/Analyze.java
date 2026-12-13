@@ -20,7 +20,7 @@ import org.xml.sax.helpers.DefaultHandler;
 
 public final class Analyze {
     private final Path root;
-    private final List<List<?>> files = new ArrayList<>(), callables = new ArrayList<>(),
+    private final List<List<?>> files = new ArrayList<>(), fileSkips = new ArrayList<>(), callables = new ArrayList<>(),
         dependencies = new ArrayList<>(), dependencyIssues = new ArrayList<>(), externalImports = new ArrayList<>(), calls = new ArrayList<>();
     private final Set<String> diagnostics = new TreeSet<>();
     private final Map<String, List<List<?>>> methods = new HashMap<>();
@@ -131,6 +131,7 @@ public final class Analyze {
                 }
             } catch (RuntimeException error) {
                 diagnostics.add("Some Java imports require additional source roots or classpath entries.");
+                fileSkips.add(List.of(relative(unit), "unsupported"));
                 List<?> at = location(imported);
                 if (at != null) dependencyIssues.add(List.of(at, imported.getNameAsString(), "import",
                     "Java could not resolve this import from project source, JDK types, or the configured classpath."));
@@ -154,7 +155,10 @@ public final class Analyze {
                 }
             } catch (RuntimeException error) {
                 switch (node) {
-                    case ClassOrInterfaceType ignored -> diagnostics.add("Some Java types require additional source roots or classpath entries.");
+                    case ClassOrInterfaceType ignored -> {
+                        diagnostics.add("Some Java types require additional source roots or classpath entries.");
+                        fileSkips.add(List.of(relative(unit), "unsupported"));
+                    }
                     case MethodCallExpr call -> unresolved(call, "call");
                     case ObjectCreationExpr call -> unresolved(call, "construct");
                     case ExplicitConstructorInvocationStmt call -> unresolved(call, "construct");
@@ -285,6 +289,7 @@ public final class Analyze {
                 String configurationFile = root.relativize(build.file()).toString();
                 if (!build.roots().isEmpty() && build.roots().stream().noneMatch(path::startsWith)) {
                     diagnostics.add("Java skipped source outside the configured roots in " + configurationFile + ".");
+                    fileSkips.add(List.of(root.relativize(path).toString(), "excluded"));
                     continue;
                 }
                 sourceConfigurations.put(root.relativize(path).toString(), configurationFile);
@@ -292,6 +297,7 @@ public final class Analyze {
             ParseResult<CompilationUnit> parsed = parser.parse(path);
             if (!parsed.isSuccessful() || parsed.getResult().isEmpty()) {
                 diagnostics.add("Some Java source files could not be parsed.");
+                fileSkips.add(List.of(root.relativize(path).toString(), "parse-error"));
                 continue;
             }
             var unit = parsed.getResult().get();
@@ -341,7 +347,7 @@ public final class Analyze {
             if (expired()) break;
             inspect(unit);
         }
-        return Map.of("version", 1, "tool", "javaparser 3.27.1", "files", files, "callables", callables,
+        return Map.of("version", 1, "tool", "javaparser 3.27.1", "files", files, "fileSkips", fileSkips.stream().distinct().toList(), "callables", callables,
             "dependencies", dependencies, "dependencyIssues", dependencyIssues, "externalImports", externalImports,
             "calls", calls, "diagnostics", diagnostics);
     }

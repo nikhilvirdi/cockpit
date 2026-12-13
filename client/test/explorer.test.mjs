@@ -424,6 +424,9 @@ test('production C++ highlighting loads the compressed grammar on demand', { ski
   const { page, errors } = await open(t);
   const graph = await chooseFolder(page, root);
   assert.ok(graph.edges.some(edge => edge.from === 'main.cpp' && edge.to === 'metrics.hpp'));
+  await page.getByText('Language coverage', { exact: true }).click();
+  await page.getByText(/Missing compile commands/).first().waitFor();
+  await page.getByText('Language coverage', { exact: true }).click();
   await arranged(page);
   const grammarLoaded = await page.evaluate(() => performance.getEntriesByType('resource')
     .some(entry => entry.name.includes('cockpit-cpp-grammar-')));
@@ -487,6 +490,7 @@ test('mixed-language local upload reports missing analyzer or shows native depen
   assert.equal(data.languageCoverage.length, 7);
   await arranged(page);
   await page.getByText('Language coverage', { exact: false }).click();
+  await page.getByText(/of \d+ files analyzed/).first().waitFor();
   if (process.env.COCKPIT_ANALYZER_IMAGE) {
     assert.ok(data.edges.some(edge => edge.from === 'go/main.go' && edge.kind === 'import'));
     assert.ok(data.edges.some(edge => edge.from === 'java/src/app/Runner.java' && edge.kind === 'import'));

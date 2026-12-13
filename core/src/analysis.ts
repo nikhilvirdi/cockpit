@@ -7,6 +7,8 @@ import {
 import { traceSymbolUsages } from './symbolUsage';
 import { createAnalysisProject, getGraphProject } from './engine';
 import { buildFunctionGraph } from './functionGraph';
+import { languageCoverage, type SkipReason } from './coverage';
+import { languageOf } from './sourceKinds';
 
 /**
  * Finds cyclic strongly connected components with Tarjan's algorithm.
@@ -85,6 +87,22 @@ export function analyzeDependencyGraph(
   const { edges } = graph;
   const { project, diagnostics, fileConfigs } = context?.rootDir === rootDir
     ? context : createAnalysisProject(rootDir, nodes.map(node => node.path));
+  const compiler = project.getProgram().compilerObject;
+  const functionGraph = buildFunctionGraph(project, nodes, rootDir, diagnostics);
+  const coverage = (['javascript', 'typescript'] as const).flatMap(language => {
+    const files = nodes.filter(node => languageOf(node.id) === language);
+    if (!files.length) return [];
+    const analyzed = new Set<string>();
+    const skipped = new Map<string, SkipReason>();
+    for (const file of files) {
+      const source = project.getSourceFile(file.path)?.compilerNode;
+      if (!source) skipped.set(file.id, 'unsupported');
+      else if (compiler.getSyntacticDiagnostics(source).length) skipped.set(file.id, 'parse-error');
+      else analyzed.add(file.id);
+    }
+    return [languageCoverage(language, 'ts-morph', files.map(file => file.id), analyzed, skipped, [],
+      functionGraph.coverage === 'unavailable')];
+  });
 
   return {
     nodes: nodes.map(({ id }) => ({ id, path: id })),
@@ -93,6 +111,7 @@ export function analyzeDependencyGraph(
     ...(graph.externalImports && { externalImports: graph.externalImports }),
     analysis: { cycles: detectCycles(nodes, edges) },
     symbolUsage: traceSymbolUsages(project, nodes, edges, rootDir, fileConfigs),
-    functionGraph: buildFunctionGraph(project, nodes, rootDir, diagnostics)
+    functionGraph,
+    ...(coverage.length && { languageCoverage: coverage })
   };
 }

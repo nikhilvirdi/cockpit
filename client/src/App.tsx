@@ -19,6 +19,10 @@ const emptyGraph: GraphData = { nodes: [], edges: [], analysis: { cycles: [] }, 
 const exclusionLabels = {
   directory: 'Filtered directories', unsupported: 'Unsupported files', symlink: 'Symbolic links', unreadable: 'Unreadable paths',
 };
+const skipLabels = {
+  excluded: 'Excluded', 'parse-error': 'Parse or compiler errors',
+  'no-compile-db': 'Missing compile commands', unsupported: 'Unsupported or unverified',
+};
 const analysisMessage = {
   github: 'Cloning and analyzing repository…',
   folder: 'Analyzing local folder…',
@@ -432,6 +436,11 @@ export default function App() {
                 {graph.languageCoverage.map(item => <li key={item.language + ':' + item.root}>
                   <strong>{languageName[item.language]} · {item.status}</strong>
                   <code>{item.root} · {item.analyzer}</code>
+                  <p>{item.filesAnalyzed} of {item.filesDiscovered} files analyzed</p>
+                  {item.skippedGroups.map(group => <div key={group.reason}>
+                    <strong>{skipLabels[group.reason]} ({group.count})</strong>
+                    {group.examples.length > 0 && <p><code>{group.examples.join(', ')}</code></p>}
+                  </div>)}
                   {item.diagnostics.map(message => <p key={message}>{message}</p>)}
                 </li>)}
               </ul></div>

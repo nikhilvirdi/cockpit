@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { languageCoverage, skipReasons, type SkipReason } from './coverage';
 import type { CallableNode, DependencyIssue, DependencyKind, ExternalImport, FunctionGraph, GraphEdge, GraphNode, IndexedLanguage, LanguageCoverage, SourceRange } from './types';
 
 export type NativeLanguage = Exclude<IndexedLanguage, 'cpp'>;
@@ -38,12 +39,11 @@ function rows(value: unknown): unknown[] {
 }
 
 export function emptyNative(files: GraphNode[], language: NativeLanguage, message?: string): NativeGraph {
-  const languages = new Set(files.flatMap(node => node.language ? [node.language] : []));
+  const languages = new Set(files.map(node => node.language ?? language));
   if (!languages.size) languages.add(language);
   return { nodes: files, edges: [], dependencyIssues: [], externalImports: [], functions: { nodes: [], edges: [], moduleCalls: [], unresolved: [], diagnostics: [],
-    coverage: 'unavailable' }, coverage: [...languages].sort().map(name => ({
-    language: name, root: '.', status: 'unavailable', analyzer: nativeTools[language], diagnostics: message ? [message] : []
-  })) };
+    coverage: 'unavailable' }, coverage: [...languages].sort().map(name => languageCoverage(name, nativeTools[language],
+      files.filter(node => (node.language ?? language) === name).map(node => node.id), new Set(), new Map(), message ? [message] : [], true)) };
 }
 
 export function readNativeResult(bytes: Uint8Array, language: NativeLanguage) {
@@ -62,7 +62,7 @@ export function readNativeResult(bytes: Uint8Array, language: NativeLanguage) {
     throw new NativeAnalysisError('analyzer_version_mismatch',
       'The analyzer protocol or tool version is incompatible. Rebuild or provision an image for this Cockpit version.');
   }
-  return { files: rows(raw.files), packages: rows(raw.packages), callables: rows(raw.callables),
+  return { files: rows(raw.files), fileSkips: rows(raw.fileSkips), packages: rows(raw.packages), callables: rows(raw.callables),
     dependencies: rows(raw.dependencies), dependencyIssues: rows(raw.dependencyIssues), externalImports: rows(raw.externalImports),
     calls: rows(raw.calls), diagnostics: rows(raw.diagnostics) };
 }
@@ -272,20 +272,27 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
   const diagnostics = new Set(input.diagnostics.filter((item): item is string => typeof item === 'string').slice(0, 100).map(cleanDiagnostic));
   if (rejected) diagnostics.add('Some analyzer evidence did not match the verified workspace or result contract.');
   if (files.length > verified.size) diagnostics.add('Some discovered source files were outside the analyzer’s verified coverage.');
-  result.functions.coverage = verified.size ? 'partial' : 'unavailable';
-  const verifiedModes = new Set(result.nodes.filter(node => verified.has(node.id)).map(node => node.language));
-  for (const mode of verifiedModes) if (mode && !result.coverage.some(item => item.language === mode)) {
-    result.coverage.push({ language: mode, root: '.', analyzer: nativeTools[language], status: 'partial', diagnostics: [] });
-  }
-  for (const coverage of result.coverage) {
-    coverage.status = verifiedModes.has(coverage.language) ? 'partial' : 'unavailable';
-    coverage.diagnostics = [...diagnostics].sort();
-    if (coverage.status === 'unavailable') {
-      coverage.diagnostics.push('The analyzer returned no verified source files for this language.');
-    } else if (!relationshipModes.has(coverage.language)) {
-      coverage.diagnostics.push('The analyzer completed without finding confirmed relationships in the verified files.');
+  const skipped = new Map<string, SkipReason>();
+  for (const row of input.fileSkips) {
+    const [file, reason] = tuple(row);
+    if (typeof file === 'string' && lines(file) && skipReasons.includes(reason as SkipReason)) {
+      const prior = skipped.get(file);
+      if (!prior || prior === 'unsupported' && reason !== 'unsupported') skipped.set(file, reason as SkipReason);
     }
   }
+  if (rejected) for (const file of verified) if (!skipped.has(file)) skipped.set(file, 'unsupported');
+  const modes = new Set(result.nodes.map(node => node.language ?? language));
+  result.coverage = [...modes].sort().map(mode => {
+    const files = result.nodes.filter(node => (node.language ?? language) === mode && node.kind !== 'package').map(node => node.id);
+    const hasResults = files.some(file => verified.has(file) || skipped.has(file));
+    const messages = [...diagnostics].sort();
+    if (!hasResults) messages.push('The analyzer returned no verified source files or skip reasons for this language.');
+    else if (!relationshipModes.has(mode)) messages.push('The analyzer completed without finding confirmed relationships in the verified files.');
+    return languageCoverage(mode, nativeTools[language], files, verified, skipped, messages, !hasResults);
+  });
+  result.functions.coverage = result.coverage.every(item => item.status === 'failed') ? 'unavailable'
+    : result.coverage.some(item => item.status === 'partial' || item.status === 'failed') || result.functions.unresolved.length
+      ? 'partial' : 'complete';
   return result;
 }
 

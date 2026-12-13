@@ -62,6 +62,8 @@ Run `npm run build`, provision a trusted Cockpit analyzer image in the Docker en
 
 Both ingestion routes run the tools for the languages present. If a tool fails during analysis, Cockpit preserves evidence from the other analyzers and reports the affected coverage. Analysis runs offline in a read-only source snapshot with bounded scratch space, output, process count, CPU, memory, and execution time.
 
+Coverage counts discovered files and files with full analysis for each language. Skipped groups report exclusions, parse or compiler errors, missing compile commands, and unsupported or unverified files, with up to five example paths per group. Coverage is complete when only deliberate exclusions remain, partial when another group is present, and failed when the analyzer produces no results. Partial files may still contribute verified relationships.
+
 - Python uses project source and the trusted image's interpreter. It reads declarative source roots from setuptools, Poetry, and Pyright settings in `pyproject.toml`, `setup.cfg`, or `pyrightconfig.json`. Dynamic attributes and uncertain dispatch stay unresolved.
 - Go loads workspace member modules together and respects checked-in module files and local replacements. Missing offline modules, CGO and external package drivers can limit coverage.
 - Java indexes package-qualified declarations across the repository. It reads Maven source and test directories and literal Gradle `sourceSets.main.java` and `sourceSets.test.java` directory settings. It resolves against project source, JDK types and trusted JARs supplied in `/opt/cockpit/classpath` in a derived image. Maven and Gradle builds and dependency downloads are outside the analysis.

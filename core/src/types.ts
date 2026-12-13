@@ -1,4 +1,5 @@
 import type { AnalysisExclusion } from './exclusions';
+import type { SkipReason } from './coverage';
 
 export type Language = 'javascript' | 'typescript' | 'python' | 'go' | 'java' | 'c' | 'cpp';
 export type IndexedLanguage = Exclude<Language, 'javascript' | 'typescript'>;
@@ -136,7 +137,10 @@ export interface LanguageCoverage {
   language: Language;
   root: string;
   analyzer: string;
-  status: FunctionGraph['coverage'];
+  status: 'complete' | 'partial' | 'failed';
+  filesDiscovered: number;
+  filesAnalyzed: number;
+  skippedGroups: { reason: SkipReason; count: number; examples: string[] }[];
   diagnostics: string[];
 }
 
