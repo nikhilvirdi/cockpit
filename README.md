@@ -68,3 +68,18 @@ Both ingestion routes run the tools for the languages present. If a tool fails d
 - Clang reads compilation databases below the project root, including nested build folders such as `build/debug/`. It supports language and standard options, macros, and workspace-local include paths. Use portable relative paths or paths rooted at `/workspace`. For a database in a build subdirectory, Cockpit can also relocate Unix paths when the recorded working directory ends in that subdirectory. Without matching metadata, Cockpit uses Clang defaults and reports partial coverage. Conflicting targets at the same call site are reported as ambiguous.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the result protocol and trust boundary.
+
+### Public repository corpus
+
+Set `COCKPIT_ANALYZER_IMAGE` to a pinned image for this checkout, run `npm -w core run build`, then run `npm -w @cockpit/server run test:corpus`. The check fetches the exact commits below, reports the graph and reference counts, and fails if an expected result drifts. The fixture preserves the original baseline separately from current expectations. File counts exclude package nodes. Dependency and call counts count distinct graph edges, including call edges with multiple sites. `-- --inspect` prints results without checking expectations.
+
+| Repository | Pinned commit | Baseline files / dependencies / calls | Reference agreement |
+|---|---|---|---|
+| sindresorhus/p-limit | `a8a6fbec4e0e866d6d779b10889bb4f5567e70eb` | 5 / 4 / 34 | Madge 3 shared of 4 Cockpit and 3 reference edges |
+| unjs/ufo | `f06c800d0c59f2a4a1b9ba65eb6cb61a84419be6` | 22 / 31 / 161 | Madge 31 shared of 31 on both sides |
+| go-chi/chi | `7a71d40988a63728d8a700c0667325ed29fd3933` | 91 / 6 / 127 | `go list -deps` 1 shared project package pair of 1 on both sides |
+| pallets/itsdangerous | `672971d66a2ef9f85151e53283113f33d642dabd` | 15 / 36 / 38 | Count regression only |
+| stleary/JSON-java | `66163bfe4b14afbef54b4cc0512c7693b384aca1` | 86 / 235 / 1724 | Count regression only |
+| benhoyt/inih | `523093ea012a3591550a676f9d811557a1243ee0` | 14 / 13 / 22 | Count regression only |
+
+Madge 8.0.0 compares edges between Cockpit's analyzed JS/TS files. In p-limit it resolves `index.test-d.ts`'s `./index.js` import to the declaration file `index.d.ts`. Cockpit tracks the implementation file `index.js` in its source graph, which accounts for the extra edge. The Go comparison deduplicates file-to-package edges into package pairs and compares workspace packages only. `go/packages` and `go list` share Go tooling. These comparisons do not validate call edges or claims of exhaustive coverage.

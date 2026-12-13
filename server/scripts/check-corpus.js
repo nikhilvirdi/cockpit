@@ -1,0 +1,111 @@
+const assert = require('node:assert/strict');
+const { execFile } = require('node:child_process');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { promisify } = require('node:util');
+const madge = require('madge');
+const { analyzeWorkspace, toPosixPath } = require('@cockpit/core');
+const { nativeProvider } = require('../src/native-runner');
+const { validateImage } = require('../src/docker-runtime');
+const { retainSourceExcerpts } = require('../src/source-excerpts');
+const corpus = require('../test/corpus.json');
+
+const execute = promisify(execFile);
+const pair = (from, to) => JSON.stringify([from, to]);
+
+async function checkout({ repo, commit }, target) {
+  assert.match(repo, /^[a-zA-Z0-9][\w.-]*\/[a-zA-Z0-9][\w.-]*$/);
+  assert.match(commit, /^[0-9a-f]{40}$/);
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)));
+  Object.assign(env, { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : os.devNull,
+    GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '1' });
+  const git = async (...args) => (await execute('git', [
+    '-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', '-c', 'http.followRedirects=false',
+    '-c', `core.hooksPath=${path.join(target, '.git', 'hooks-disabled')}`, '-c', 'init.templateDir=',
+    '-c', 'core.autocrlf=false', '-c', 'credential.helper=', '-c', 'submodule.recurse=false', ...args,
+  ], { cwd: target, env, timeout: 60_000 })).stdout.trim();
+  await git('init', '--quiet');
+  await git('fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--depth=1', `https://github.com/${repo}.git`, commit);
+  await git('checkout', '--quiet', '--detach', '--no-recurse-submodules', 'FETCH_HEAD');
+  assert.equal(await git('rev-parse', 'HEAD'), commit);
+}
+
+async function compareJavaScript(root, graph) {
+  const files = graph.nodes.filter(node => /\.[cm]?[jt]sx?$/.test(node.id)).map(node => node.id);
+  const projectFiles = new Set(files);
+  const config = await fs.stat(path.join(root, 'tsconfig.json')).catch(() => undefined);
+  const reference = await madge(files.map(file => path.join(root, file)), {
+    baseDir: root, fileExtensions: ['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts'],
+    ...(config?.isFile() && { tsConfig: path.join(root, 'tsconfig.json') }),
+  });
+  const peers = Object.entries(reference.obj()).flatMap(([from, targets]) =>
+    targets.map(toPosixPath).filter(to => projectFiles.has(to)).map(to => pair(toPosixPath(from), to)));
+  const cockpit = graph.edges.filter(edge => projectFiles.has(edge.from) && projectFiles.has(edge.to)).map(edge => pair(edge.from, edge.to));
+  return compare(cockpit, peers, 'Madge');
+}
+
+async function compareGo(root, graph, image) {
+  const { stdout } = await execute('docker', [
+    'run', '--rm', '--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
+    '--memory=1g', '--cpus=2', '--pids-limit=128', '--user=65532:65532', '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m',
+    '--mount', `type=bind,src=${root},dst=/workspace,readonly`, '--workdir', '/workspace', '--env', 'GOFLAGS=-mod=readonly',
+    '--entrypoint', '/usr/local/go/bin/go', image, 'list', '-e', '-deps', '-f', '{{.ImportPath}}\t{{.Dir}}\t{{join .GoFiles ","}}\t{{join .Imports ","}}', './...',
+  ], { timeout: 60_000, maxBuffer: 4 * 1024 * 1024 });
+  const packages = stdout.trim().split(/\r?\n/).map(row => row.split('\t'))
+    .filter(([, directory]) => directory === '/workspace' || directory?.startsWith('/workspace/'));
+  assert.ok(packages.length, 'Go list returned no workspace packages');
+  const names = new Set(packages.map(([name]) => name));
+  const files = new Map(packages.flatMap(([name, directory, goFiles]) =>
+    goFiles.split(',').map(file => [path.posix.relative('/workspace', `${directory}/${file}`), name])));
+  const nodes = new Map(graph.nodes.filter(node => node.kind === 'package').map(node => [node.id, node.name]));
+  const peers = packages.flatMap(([from, , , imports]) => (imports ?? '').split(',').filter(to => names.has(to)).map(to => pair(from, to)));
+  const cockpit = graph.edges.filter(edge => files.has(edge.from) && nodes.has(edge.to))
+    .map(edge => pair(files.get(edge.from), nodes.get(edge.to)));
+  return compare(cockpit, peers, 'go list -deps');
+}
+
+function compare(left, right, tool) {
+  const cockpit = new Set(left);
+  const reference = new Set(right);
+  return {
+    tool, cockpit: cockpit.size, reference: reference.size,
+    agreement: [...cockpit].filter(edge => reference.has(edge)).length,
+    cockpitOnly: [...cockpit].filter(edge => !reference.has(edge)).sort().map(JSON.parse),
+    referenceOnly: [...reference].filter(edge => !cockpit.has(edge)).sort().map(JSON.parse),
+  };
+}
+
+async function main() {
+  const image = validateImage(process.env.COCKPIT_ANALYZER_IMAGE);
+  const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-corpus-'));
+  const inspect = process.argv.includes('--inspect');
+  let failed = false;
+  try {
+    for (const entry of corpus) {
+      const root = await fs.mkdtemp(path.join(temporary, 'repo-'));
+      const output = await fs.mkdtemp(path.join(temporary, 'native-'));
+      await checkout(entry, root);
+      const graph = await analyzeWorkspace(root, { analyzeNative: nativeProvider(output) });
+      graph.sourceExcerpts = await retainSourceExcerpts(root, graph, new AbortController().signal);
+      const counts = { files: graph.nodes.filter(node => node.kind !== 'package').length, dependencies: graph.edges.length,
+        calls: graph.functionGraph.edges.length };
+      const reference = ['javascript', 'typescript'].includes(entry.language) ? await compareJavaScript(root, graph)
+        : entry.language === 'go' ? await compareGo(root, graph, image) : undefined;
+      console.log(JSON.stringify({ repo: entry.repo, counts, reference, coverage: graph.languageCoverage }));
+      if (inspect) continue;
+      try {
+        assert.deepEqual(counts, entry.expected);
+        assert.deepEqual(reference, entry.reference);
+      } catch (error) {
+        console.error(`${entry.repo}: ${error.message}`);
+        failed = true;
+      }
+    }
+  } finally {
+    await fs.rm(temporary, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+  if (failed) process.exitCode = 1;
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });
