@@ -79,3 +79,25 @@ The file resolver tries explicit root aliases for an otherwise unresolved specif
 | Cockpit only | 0 | 0 |
 
 All 432 recovered pairs are heuristic file edges. No disagreements remain under the original filter. Runtime-only agreement and compiler validation of inferred imports are outside this comparison. The six golden repositories retained their existing file, dependency, call, and reference counts.
+
+## Golden corpus coverage diagnosis
+
+The original checker asserted repository-wide file, dependency and call counts plus reference pair agreement. It printed coverage without asserting it. I replayed the six real corpus results through that checker with two injected reporting regressions. The Go row for chi fell from 36/91 verified to 0/91, and the C row for inih fell from 17 reported edges to zero. Graph totals and reference pairs were preserved in the replay. Neither language regression triggered the original assertions.
+
+### Changes and verification
+
+The checker now requires the expected language rows and eligible file counts, the minimum verified share, and a nonzero dependency or call edge count for every eligible language. It rejects inconsistent coverage totals and analyzer failure codes. A deliberately excluded language can have zero eligible files. The two pinned zero-verification cases require their known skip reason and still require edges. The normal check uses the same six repositories.
+
+| Repository | Language | Minimum verified / eligible | Observed edges |
+|---|---|---:|---:|
+| p-limit | JavaScript | 2/4 | 37 |
+| p-limit | TypeScript | 0/1, unresolved symbols | 1 |
+| ufo | JavaScript | 0/0, excluded | 0 |
+| ufo | TypeScript | 7/7 | 116 |
+| chi | Go | 36/91 | 133 |
+| ItsDangerous | Python | 7/15 | 74 |
+| JSON-java | Java | 61/86 | 1,959 |
+| inih | C | 0/10, missing compile commands | 17 |
+| inih | C++ | 1/4 | 18 |
+
+The original replay exited successfully. With the new checks, the same replay exited with failure and reported both `go verified 0/91 files, below 36/91` and `c returned zero dependency and call edges`. The clean corpus passed. The existing golden file, dependency, call, and reference expectations stayed the same across every change, so there is no graph baseline update.

@@ -76,6 +76,28 @@ function compare(left, right, tool) {
   };
 }
 
+function assertCoverage(rows, expected) {
+  assert.deepEqual(rows.map(row => row.language).sort(), Object.keys(expected).sort(), 'Coverage languages changed');
+  for (const row of rows) {
+    const { language, filesDiscovered, filesExcluded, filesVerified, filesSkipped, edgeCount, failureCode } = row;
+    const baseline = expected[language];
+    const eligible = filesDiscovered - filesExcluded;
+    assert.equal(eligible, baseline.eligible, `${language} eligible file count changed`);
+    assert.ok([filesDiscovered, filesExcluded, filesVerified, filesSkipped, edgeCount]
+      .every(count => Number.isSafeInteger(count) && count >= 0), `${language} coverage counts are missing or invalid`);
+    assert.equal(filesVerified + filesSkipped, eligible, `${language} verified and skipped files do not partition eligible files`);
+    if (eligible === 0) continue;
+    assert.ok(!failureCode, `${language} analyzer failed (${failureCode})`);
+    assert.ok(edgeCount > 0, `${language} returned zero dependency and call edges`);
+    assert.ok(filesVerified / eligible >= baseline.minimumVerified / baseline.eligible,
+      `${language} verified ${filesVerified}/${eligible} files, below ${baseline.minimumVerified}/${baseline.eligible}`);
+    if (filesVerified === 0) {
+      assert.ok(baseline.unverifiedReason && row.skippedGroups.some(group => group.reason === baseline.unverifiedReason),
+        `${language} verified no files without the expected skip reason`);
+    }
+  }
+}
+
 async function main() {
   const image = validateImage(process.env.COCKPIT_ANALYZER_IMAGE);
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-corpus-'));
@@ -97,6 +119,7 @@ async function main() {
       try {
         assert.deepEqual(counts, entry.expected);
         assert.deepEqual(reference, entry.reference);
+        assertCoverage(graph.languageCoverage ?? [], entry.coverage);
       } catch (error) {
         console.error(`${entry.repo}: ${error.message}`);
         failed = true;
@@ -110,4 +133,4 @@ async function main() {
 
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
 
-module.exports = { checkout };
+module.exports = { checkout, assertCoverage };

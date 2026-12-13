@@ -3,6 +3,7 @@
     "repo": "sindresorhus/p-limit",
     "commit": "a8a6fbec4e0e866d6d779b10889bb4f5567e70eb",
     "language": "javascript",
+    "coverage": {"javascript": {"eligible": 4, "minimumVerified": 2}, "typescript": {"eligible": 1, "minimumVerified": 0, "unverifiedReason": "unresolved-symbols"}},
     "baseline": {"files": 5, "dependencies": 4, "calls": 34},
     "expected": {"files": 5, "dependencies": 4, "calls": 34},
     "reference": {"tool": "Madge", "cockpit": 4, "reference": 3, "agreement": 3, "cockpitOnly": [["index.test-d.ts", "index.js"]], "referenceOnly": []}
@@ -11,6 +12,7 @@
     "repo": "unjs/ufo",
     "commit": "f06c800d0c59f2a4a1b9ba65eb6cb61a84419be6",
     "language": "typescript",
+    "coverage": {"javascript": {"eligible": 0, "minimumVerified": 0}, "typescript": {"eligible": 7, "minimumVerified": 7}},
     "baseline": {"files": 22, "dependencies": 31, "calls": 161},
     "expected": {"files": 7, "dependencies": 17, "calls": 99},
     "reference": {"tool": "Madge", "cockpit": 17, "reference": 17, "agreement": 17, "cockpitOnly": [], "referenceOnly": []}
@@ -19,6 +21,7 @@
     "repo": "go-chi/chi",
     "commit": "7a71d40988a63728d8a700c0667325ed29fd3933",
     "language": "go",
+    "coverage": {"go": {"eligible": 91, "minimumVerified": 36}},
     "baseline": {"files": 91, "dependencies": 6, "calls": 127},
     "expected": {"files": 91, "dependencies": 6, "calls": 127},
     "reference": {"tool": "go list -deps", "cockpit": 1, "reference": 1, "agreement": 1, "cockpitOnly": [], "referenceOnly": []}
@@ -27,6 +30,7 @@
     "repo": "pallets/itsdangerous",
     "commit": "672971d66a2ef9f85151e53283113f33d642dabd",
     "language": "python",
+    "coverage": {"python": {"eligible": 15, "minimumVerified": 7}},
     "baseline": {"files": 15, "dependencies": 36, "calls": 38},
     "expected": {"files": 15, "dependencies": 36, "calls": 38}
   },
@@ -34,6 +38,7 @@
     "repo": "stleary/JSON-java",
     "commit": "66163bfe4b14afbef54b4cc0512c7693b384aca1",
     "language": "java",
+    "coverage": {"java": {"eligible": 86, "minimumVerified": 61}},
     "baseline": {"files": 86, "dependencies": 235, "calls": 1724},
     "expected": {"files": 86, "dependencies": 235, "calls": 1724}
   },
@@ -41,6 +46,7 @@
     "repo": "benhoyt/inih",
     "commit": "523093ea012a3591550a676f9d811557a1243ee0",
     "language": "c/cpp",
+    "coverage": {"c": {"eligible": 10, "minimumVerified": 0, "unverifiedReason": "no-compile-db"}, "cpp": {"eligible": 4, "minimumVerified": 1}},
     "baseline": {"files": 14, "dependencies": 13, "calls": 22},
     "expected": {"files": 14, "dependencies": 13, "calls": 22}
   }
