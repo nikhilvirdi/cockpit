@@ -7,7 +7,7 @@ const path = require('path');
 const { createGzip } = require('node:zlib');
 const { Readable, pipeline } = require('node:stream');
 const multer = require('multer');
-const { analyzeWorkspace, exclusionReport } = require('@cockpit/core');
+const { analysisStream, analyzeWorkspace, compactGraphJson, exclusionReport } = require('@cockpit/core');
 const { nativeProvider } = require('./native-runner');
 const { analyzeJavaScript } = require('./javascript-analysis');
 const { checkNativeReadiness } = require('./native-health');
@@ -79,6 +79,27 @@ function analysisJson(req, res, graph) {
   pipeline(Readable.from([json]), createGzip({ level: 4 }), res, () => {});
 }
 
+function analysisEvents(req, res) {
+  if (req.get('accept') !== analysisStream) return;
+  res.type(analysisStream).vary('Accept').vary('Accept-Encoding');
+  res.set({ 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' });
+  const gzip = req.acceptsEncodings('gzip') && createGzip({ level: 4 });
+  if (gzip) {
+    res.set('Content-Encoding', 'gzip');
+    pipeline(gzip, res, () => {});
+  }
+  res.flushHeaders();
+  const stream = gzip || res;
+  return {
+    stage(stage) {
+      if (res.destroyed) return;
+      stream.write(JSON.stringify({ stage }) + '\n');
+      if (gzip) gzip.flush();
+    },
+    end(json) { stream.end(json + '\n'); },
+  };
+}
+
 async function removeWorkspace(directory) {
   if (!directory) return;
   try {
@@ -96,15 +117,17 @@ function ingest(prefix, acquire) {
     const controller = new AbortController();
     const cancel = () => controller.abort();
     res.once('close', cancel);
+    const events = analysisEvents(req, res);
     let target, analysisDir, graph, failure;
     try {
+      events?.stage('acquire');
       const workspace = async () => (target = await fs.mkdtemp(path.join(os.tmpdir(), prefix)));
       const exclusions = exclusionReport();
       const source = await acquire(req, res, controller.signal, workspace, exclusions.add);
       controller.signal.throwIfAborted();
       let runNative;
       graph = await analyzeWorkspace(target, {
-        analyzeJavaScript, signal: controller.signal, initialExclusions: exclusions.groups(),
+        analyzeJavaScript, signal: controller.signal, initialExclusions: exclusions.groups(), onStage: events?.stage,
         analyzeNative: async (...args) => {
           if (!runNative) {
             analysisDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-native-'));
@@ -130,6 +153,13 @@ function ingest(prefix, acquire) {
       active--;
     }
     if (controller.signal.aborted || res.destroyed) return;
+    if (events) {
+      if (failure) return events.end(JSON.stringify({ error: failure.message, status: failure.status }));
+      const json = JSON.stringify(graph);
+      const result = json.length > 1024 * 1024 ? compactGraphJson(graph) : json;
+      events.stage('transfer');
+      return events.end('{"result":' + result + '}');
+    }
     return failure ? res.status(failure.status).json({ error: failure.message }) : analysisJson(req, res, graph);
   };
 }

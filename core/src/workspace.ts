@@ -10,6 +10,7 @@ import type { NativeGraph, NativeLanguage, NativeProvider } from './native';
 import type { AnalyzedGraph, FunctionGraph, GraphEdge, GraphNode, LanguageCoverage } from './types';
 import { languageCoverage } from './coverage';
 import { packageEntryPoints } from './entryPoints';
+import type { AnalysisStage } from './analysisProgress';
 
 function merge(base: AnalyzedGraph, results: NativeGraph[], failedJs: LanguageCoverage[], signal?: AbortSignal): AnalyzedGraph {
   if (!results.length && !failedJs.length) return base;
@@ -61,9 +62,11 @@ function merge(base: AnalyzedGraph, results: NativeGraph[], failedJs: LanguageCo
 export async function analyzeWorkspace(root: string, options: {
   analyzeNative?: NativeProvider; signal?: AbortSignal; initialExclusions?: AnalysisExclusion[];
   analyzeJavaScript?: (root: string, signal?: AbortSignal) => Promise<AnalyzedGraph>;
+  onStage?: (stage: AnalysisStage) => void;
 } = {}): Promise<AnalyzedGraph> {
   const workspace = path.resolve(root);
   options.signal?.throwIfAborted();
+  options.onStage?.('discover');
   const exclusions = exclusionReport();
   exclusions.merge(options.initialExclusions ?? []);
   const paths = walkDirectory(workspace, name => name === 'package.json' || isSourceFile(name), exclusions.add).sort();
@@ -91,6 +94,7 @@ export async function analyzeWorkspace(root: string, options: {
     functionGraph: { nodes: [], edges: [], moduleCalls: [], unresolved: [], diagnostics: [], coverage: 'unavailable' } };
   const failedJs: LanguageCoverage[] = [];
   if (scriptNodes.length) {
+    options.onStage?.('javascript');
     try {
       base = options.analyzeJavaScript ? await options.analyzeJavaScript(workspace, options.signal)
         : analyzeDependencyGraph(buildDependencyGraph(workspace), { rootDir: workspace });
@@ -110,6 +114,7 @@ export async function analyzeWorkspace(root: string, options: {
   const results: NativeGraph[] = [];
   for (const [language, files] of groups) {
     options.signal?.throwIfAborted();
+    options.onStage?.(language);
     let output;
     try {
       output = await options.analyzeNative?.(workspace, language, options.signal);
@@ -134,6 +139,7 @@ export async function analyzeWorkspace(root: string, options: {
     }
   }
   options.signal?.throwIfAborted();
+  options.onStage?.('build');
   const graph = merge(base, results, failedJs, options.signal);
   const nodes = new Map(graph.nodes.map(node => [node.id, node.language ?? languageOf(node.id)]));
   const callers = new Map(graph.functionGraph.nodes.map(node => [node.id, node.language]));

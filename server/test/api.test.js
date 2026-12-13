@@ -3,7 +3,7 @@ const http = require('http');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const AdmZip = require('adm-zip');
-const { sourceRangeKey } = require('@cockpit/core');
+const { analysisStream, sourceRangeKey } = require('@cockpit/core');
 const acquisition = require('../src/repository');
 const fixture = path.resolve(__dirname, '../../core/test/fixtures/multilang');
 const fixtureUrl = 'https://github.com/cockpit-test/native-fixture.git';
@@ -185,6 +185,32 @@ async function runTests() {
       await assert.rejects(fs.stat(item.target), { code: 'ENOENT' });
     }
 
+    const streamController = new AbortController();
+    const acquiring = new Promise(resolve => { reportBlocked = (target, signal) => resolve({ target, signal }); });
+    try {
+      const response = await fetch(`${baseUrl}/api/analyze`, {
+        method: 'POST', signal: streamController.signal,
+        headers: { 'Content-Type': 'application/json', Accept: analysisStream },
+        body: JSON.stringify({ repoUrl: blockedUrl }),
+      });
+      assert.equal(response.headers.get('content-encoding'), 'gzip');
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      const { value } = await reader.read();
+      assert.equal(value, '{"stage":"acquire"}\n');
+      const { target, signal } = await acquiring;
+      streamController.abort();
+      await assert.rejects(reader.read(), { name: 'AbortError' });
+      for (let attempt = 0; attempt < 200; attempt++) {
+        if (signal.aborted && !await fs.stat(target).catch(() => false)) break;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      assert.ok(signal.aborted);
+      await assert.rejects(fs.stat(target), { code: 'ENOENT' });
+    } finally {
+      streamController.abort();
+      reportBlocked = undefined;
+    }
+
     // 8. Upload endpoint: valid zip upload of a project
     const validZip = new AdmZip();
     validZip.addFile('tsconfig.json', Buffer.from(JSON.stringify({ compilerOptions: { paths: { '@util': ['./src/util'] } } })));
@@ -202,8 +228,14 @@ async function runTests() {
       body: validFormData
     });
     assert.strictEqual(validUploadRes.status, 200, `Valid zip upload should return 200, got ${validUploadRes.status}`);
-    assert.equal(validUploadRes.headers.get('content-encoding'), 'gzip');
     const validData = await validUploadRes.json();
+    assert.equal(validUploadRes.headers.get('content-encoding'), 'gzip');
+    const streamedUpload = await fetch(`${baseUrl}/api/analyze-upload`, {
+      method: 'POST', headers: { Accept: analysisStream }, body: validFormData,
+    });
+    const records = (await streamedUpload.text()).trimEnd().split('\n').map(JSON.parse);
+    assert.deepStrictEqual(records.slice(0, -1).map(event => event.stage), ['acquire', 'discover', 'javascript', 'build', 'transfer']);
+    assert.deepStrictEqual(records.at(-1).result, validData);
     assert.deepStrictEqual(validData.source, { kind: 'upload' });
     assert.deepStrictEqual(validData.exclusions, [
       { kind: 'directory', count: 1, examples: ['dist'] },

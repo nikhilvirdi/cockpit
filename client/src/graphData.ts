@@ -1,6 +1,8 @@
 import type { CallableNode, EdgeResolution, FunctionGraph, GraphData, Language, LanguageCoverage, PresentedFunctionGraph, SourceRange } from './types';
 import { exclusionKinds, type AnalysisExclusion } from '../../core/src/exclusions';
 import { skipReasons } from '../../core/src/coverage';
+import { expandCompactGraph } from '../../core/src/compactGraph';
+import { analysisStages, analysisStream, type AnalysisStage } from '../../core/src/analysisProgress';
 
 function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -151,11 +153,39 @@ export function readGraph(value: unknown): GraphData {
     functionGraph: readFunctionGraph(value.functionGraph), languageCoverage, entryPoints, source, sourceExcerpts, exclusions };
 }
 
-export async function analyze(response: Promise<Response>): Promise<GraphData> {
+export async function analyze(response: Promise<Response>, onStage?: (stage: AnalysisStage) => void): Promise<GraphData> {
   const res = await response;
+  if (res.ok && res.body && res.headers.get('content-type')?.split(';')[0] === analysisStream) {
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    const pieces: string[] = [];
+    let result: unknown;
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const lines = value.split('\n');
+        for (const line of lines.slice(0, -1)) {
+          pieces.push(line);
+          const event: unknown = JSON.parse(pieces.join(''));
+          pieces.length = 0;
+          if (!object(event)) throw new Error('The analysis stream returned an invalid event.');
+          if (string(event.error)) throw new Error(event.error);
+          if (Object.hasOwn(event, 'result')) result = event.result;
+          const stage = analysisStages.find(stage => stage === event.stage);
+          if (stage) onStage?.(stage);
+        }
+        if (lines.at(-1)) pieces.push(lines.at(-1)!);
+      }
+      if (result === undefined || pieces.length) throw new Error('The analysis stream ended without a complete result.');
+      return readGraph(expandCompactGraph(result));
+    } finally {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  }
   const data: unknown = await res.json().catch(() => undefined);
   if (!res.ok) {
     throw new Error(object(data) && string(data.error) ? data.error : 'Analysis failed (HTTP ' + res.status + ').');
   }
-  return readGraph(data);
+  return readGraph(expandCompactGraph(data));
 }

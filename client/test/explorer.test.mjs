@@ -54,6 +54,15 @@ async function open(t, { viewport = { width: 1450, height: 940 }, workerFailure 
   await page.addInitScript(({ workerFailure, measureLayout }) => {
     window.explorerWorkers = { started: 0, active: 0 };
     window.overviewTimings = [];
+    const fetchResponse = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await fetchResponse(...args);
+      if (response.headers.get('content-type')?.includes('application/vnd.cockpit.analysis+ndjson')) {
+        window.analysisWire = response.clone().text();
+        window.analysisWire.catch(() => {});
+      }
+      return response;
+    };
     const BaseWorker = window.Worker;
     window.Worker = class extends BaseWorker {
       constructor(...args) {
@@ -134,11 +143,20 @@ async function chooseFolder(page, folder, overview = false) {
   const response = page.waitForResponse(res => new URL(res.url()).pathname === '/api/analyze-upload', { timeout: analysisResponseTimeout });
   await (await chooser).setFiles(folder);
   const result = await response;
-  assert.equal(result.status(), 200, await result.text());
-  const graph = await result.json();
+  assert.equal(result.status(), 200);
+  const graph = await analysisResult(page, result);
   await page.locator('.analysis-loading').waitFor({ state: 'hidden' });
   if (!overview) await page.getByRole('button', { name: 'Files', exact: true }).click();
   return graph;
+}
+
+async function analysisResult(page, response) {
+  if (!response.headers()['content-type']?.includes('application/vnd.cockpit.analysis+ndjson')) return response.json();
+  await page.waitForFunction(() => !!window.analysisWire);
+  const text = await page.evaluate(() => window.analysisWire);
+  const message = JSON.parse(text.trimEnd().split('\n').at(-1));
+  assert.ok(message.result, message.error);
+  return message.result;
 }
 
 async function search(page, query, name) {
@@ -610,6 +628,36 @@ test('canceling the directory picker keeps the result until a folder is selected
   assert.deepEqual(errors, []);
 });
 
+test('request progress shows stages and can be canceled while waiting for a graph', async t => {
+  const { page } = await open(t);
+  await page.evaluate(() => {
+    const fetchResponse = window.fetch;
+    window.fetch = (url, options) => {
+      if (url !== '/api/analyze') return fetchResponse(url, options);
+      const stream = new ReadableStream({
+        start(controller) {
+          const encoder = new TextEncoder();
+          window.sendAnalysisEvent = value => controller.enqueue(encoder.encode(JSON.stringify(value) + '\n'));
+          window.sendAnalysisEvent({ stage: 'acquire' });
+          options.signal.addEventListener('abort', () => controller.error(options.signal.reason), { once: true });
+        },
+      });
+      return Promise.resolve(new Response(stream, { headers: { 'Content-Type': 'application/vnd.cockpit.analysis+ndjson' } }));
+    };
+  });
+  await page.getByLabel('Repository URL').fill(defaultRepo);
+  await page.getByRole('button', { name: 'Analyze repository' }).click();
+  const progress = page.locator('.analysis-loading .sr-only');
+  await progress.getByText('Acquiring source…', { exact: true }).waitFor();
+  for (const [stage, label] of [['discover', 'Discovering files…'], ['go', 'Analyzing Go…'],
+    ['build', 'Building the graph…'], ['transfer', 'Receiving the graph…']]) {
+    await page.evaluate(stage => window.sendAnalysisEvent({ stage }), stage);
+    await progress.getByText(label, { exact: true }).waitFor();
+  }
+  await page.getByRole('button', { name: 'Cancel analysis' }).click();
+  await page.getByText('Analysis canceled.', { exact: true }).waitFor();
+});
+
 test('cancel aborts the browser signal and a late response cannot replace its retry', async t => {
   const { page, errors } = await open(t);
   let first = true;
@@ -1034,8 +1082,8 @@ test('explicit expansion adds the next caller and callee level', async t => {
 test('public GitHub ingestion returns both graphs', { skip: !process.env.COCKPIT_LIVE_GITHUB }, async t => {
   const { page, errors } = await open(t);
   const response = await analyze(page);
-  assert.equal(response.status(), 200, await response.text());
-  const graph = await response.json();
+  assert.equal(response.status(), 200);
+  const graph = await analysisResult(page, response);
   assert.ok(graph.nodes.length && graph.edges.length && graph.functionGraph.nodes.length);
   assert.equal(graph.source.kind, 'github');
   assert.match(graph.source.commit, /^[a-f0-9]{40}$/);

@@ -4,6 +4,7 @@ import type { Core } from 'cytoscape';
 import { filterFileList, walkDirectoryHandle } from './folderScanner';
 import type { FolderHandle, ScannedFolder } from './folderScanner';
 import { exclusionReport } from '../../core/src/exclusions';
+import { analysisStream, type AnalysisStage } from '../../core/src/analysisProgress';
 import { findDependencyPaths } from '../../core/src/dependencyPaths';
 import { findDependencyImpact, type ImpactDepth } from '../../core/src/dependencyImpact';
 import type { GraphData, InputMode, LanguageCoverage, Selection, View } from './types';
@@ -45,6 +46,11 @@ const analysisMessage = {
   folder: 'Analyzing local folder…',
   snapshot: 'Loading snapshot…',
 };
+const stageMessage: Record<AnalysisStage, string> = {
+  acquire: 'Acquiring source…', discover: 'Discovering files…', javascript: 'Analyzing JavaScript and TypeScript…',
+  python: 'Analyzing Python…', go: 'Analyzing Go…', java: 'Analyzing Java…', c: 'Analyzing C and C++…',
+  build: 'Building the graph…', transfer: 'Receiving the graph…',
+};
 const resultLimit = 40;
 
 interface Exploration {
@@ -58,7 +64,7 @@ type LoadMode = keyof typeof analysisMessage;
 interface AnalysisRequest {
   mode: LoadMode;
   label: string;
-  run: (signal: AbortSignal) => Promise<GraphData | LoadedSnapshot>;
+  run: (signal: AbortSignal, onStage: (stage: AnalysisStage) => void) => Promise<GraphData | LoadedSnapshot>;
 }
 
 const overview: Exploration = { selection: null, depth: 1 };
@@ -75,6 +81,7 @@ export default function App() {
   const [graph, setGraph] = useState<GraphData | null>(null);
   const [sourceName, setSourceName] = useState('');
   const [loading, setLoading] = useState<LoadMode>();
+  const [stage, setStage] = useState<AnalysisStage>();
   const [snapshot, setSnapshot] = useState<SnapshotMetadata>();
   const [choosingFolder, setChoosingFolder] = useState(false);
   const [interruption, setInterruption] = useState<{ message: string; request: AnalysisRequest; canceled?: boolean }>();
@@ -447,9 +454,12 @@ export default function App() {
     const controller = new AbortController();
     activeRequest.current = { id, request, controller };
     setLoading(request.mode);
+    setStage(undefined);
     setInterruption(undefined);
     try {
-      const result = await request.run(controller.signal);
+      const result = await request.run(controller.signal, stage => {
+        if (activeRequest.current?.id === id) setStage(stage);
+      });
       if (activeRequest.current?.id !== id) return;
       const imported = 'graph' in result ? result : undefined;
       const loaded = 'graph' in result ? result.graph : result;
@@ -516,12 +526,12 @@ export default function App() {
   function analyzeGithub(url: string) {
     const segments = url.split('/').filter(Boolean);
     const label = segments[segments.length - 1]?.replace(/\.git$/, '') || 'repository';
-    return runAnalysis({ mode: 'github', label, run: signal => analyze(fetch('/api/analyze', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repoUrl: url }), signal,
-    })) });
+    return runAnalysis({ mode: 'github', label, run: (signal, onStage) => analyze(fetch('/api/analyze', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: analysisStream }, body: JSON.stringify({ repoUrl: url }), signal,
+    }), onStage) });
   }
 
-  async function upload(folder: ScannedFolder, name: string, signal: AbortSignal): Promise<GraphData> {
+  async function upload(folder: ScannedFolder, name: string, signal: AbortSignal, onStage: (stage: AnalysisStage) => void): Promise<GraphData> {
     signal.throwIfAborted();
     if (!folder.files.length) {
       const examples = folder.exclusions.flatMap(group => group.examples).slice(0, 5);
@@ -531,7 +541,7 @@ export default function App() {
     const form = new FormData();
     form.append('bundle', await createZipBundle(folder.files, signal), name + '.zip');
     signal.throwIfAborted();
-    const graph = await analyze(fetch('/api/analyze-upload', { method: 'POST', body: form, signal }));
+    const graph = await analyze(fetch('/api/analyze-upload', { method: 'POST', headers: { Accept: analysisStream }, body: form, signal }), onStage);
     const exclusions = exclusionReport();
     exclusions.merge(folder.exclusions);
     exclusions.merge(graph.exclusions ?? []);
@@ -556,12 +566,12 @@ export default function App() {
       pickingFolder.current = false;
       setChoosingFolder(false);
     }
-    await runAnalysis({ mode: 'folder', label: folder.name, run: async signal => {
+    await runAnalysis({ mode: 'folder', label: folder.name, run: async (signal, onStage) => {
       const files = await walkDirectoryHandle(folder, signal).catch(() => {
         signal.throwIfAborted();
         throw new Error('The selected folder could not be read.');
       });
-      return upload(files, folder.name, signal);
+      return upload(files, folder.name, signal, onStage);
     } });
   }
 
@@ -571,7 +581,7 @@ export default function App() {
     const name = files[0].webkitRelativePath.split('/')[0] || 'Local folder';
     const filtered = filterFileList(files);
     event.currentTarget.value = '';
-    void runAnalysis({ mode: 'folder', label: name, run: signal => upload(filtered, name, signal) });
+    void runAnalysis({ mode: 'folder', label: name, run: (signal, onStage) => upload(filtered, name, signal, onStage) });
   }
 
   function changeCycle(value: string) {
@@ -734,7 +744,7 @@ export default function App() {
           </p>}
 
           <div className="canvas-frame">
-            {loading && <AnalysisLoading message={analysisMessage[loading]} hasGraph={!!graph} onCancel={cancelAnalysis} />}
+            {loading && <AnalysisLoading message={stage ? stageMessage[stage] : analysisMessage[loading]} hasGraph={!!graph} onCancel={cancelAnalysis} />}
             {!focusedQuery && directoryProjection?.limited && <OverviewList key={graphVersion + ':' + scopeLabel}
               projection={directoryProjection} onSelect={node => node.folder
                 ? changeScope({ folder: node.id, expanded: new Set([node.id]) }) : focus(node.id)} />}

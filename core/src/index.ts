@@ -2,6 +2,7 @@ export { buildDependencyGraph } from './engine';
 export { analyzeDependencyGraph, detectCycles } from './analysis';
 export { analyzeWorkspace } from './workspace';
 export { compactGraphJson } from './compactGraph';
+export { analysisStream } from './analysisProgress';
 export { findDependencyPaths } from './dependencyPaths';
 export { findDependencyImpact } from './dependencyImpact';
 export type { ImpactDepth } from './dependencyImpact';
