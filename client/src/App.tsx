@@ -8,7 +8,8 @@ import { findDependencyPaths } from '../../core/src/dependencyPaths';
 import { findDependencyImpact, type ImpactDepth } from '../../core/src/dependencyImpact';
 import type { GraphData, InputMode, LanguageCoverage, Selection, View } from './types';
 import { analyze } from './graphData';
-import { directoryTree, projectDirectories, repositoryScope, revealDirectoryFile, type DirectoryScope } from './directoryOverview';
+import { directoryTree, overviewProjection, OVERVIEW_EDGE_LIMIT, OVERVIEW_NODE_LIMIT, projectDirectories, rankOverview,
+  repositoryScope, revealDirectoryFile, type DirectoryScope } from './directoryOverview';
 import { EDGE_LIMIT, edgeKey, indexGraphs, languageName, location, NODE_LIMIT, projectGraph } from './graphView';
 import Sidebar from './components/Sidebar';
 import FileInspector from './components/FileInspector';
@@ -119,7 +120,7 @@ export default function App() {
   const currentCycle = cycle ? graph?.analysis.cycles[Number(cycle)] : undefined;
   const directories = useMemo(() => directoryTree(indexed.files, hideTests, currentCycle && new Set(currentCycle)),
     [indexed.files, hideTests, currentCycle]);
-  const directoryProjection = useMemo(() => view === 'overview' ? projectDirectories(directories, directoryScope) : undefined,
+  const directoryProjection = useMemo(() => view === 'overview' ? overviewProjection(directories, directoryScope) : undefined,
     [view, directories, directoryScope]);
   const scopeLabel = directoryScope.file && directories.ancestors.has(directoryScope.file) ? directoryScope.file
     : directoryScope.folder && directories.folders.get(directoryScope.folder)?.path;
@@ -684,14 +685,14 @@ export default function App() {
           </div>}
           {!focusedQuery && view === 'overview' && blockedFolder && <div className="graph-message overview-controls" role="status">
             <span>Expanding {directories.folders.get(blockedFolder.id)?.path} would show {blockedFolder.nodes} nodes and {blockedFolder.edges} edges.
-              The overview allows {NODE_LIMIT} nodes and {EDGE_LIMIT} edges.</span>
+              The overview allows {OVERVIEW_NODE_LIMIT} nodes and {OVERVIEW_EDGE_LIMIT} edges.</span>
             <button type="button" className="quiet-button" onClick={() => changeScope({
               folder: blockedFolder.id, expanded: new Set([blockedFolder.id]),
             })}>Focus this folder</button>
           </div>}
           {!focusedQuery && directoryProjection?.limited && <div className="graph-message overview-controls" role="status">
             <span>This view has {directoryProjection.nodes.length} nodes and {directoryProjection.edges.length} edges.
-              The overview allows {NODE_LIMIT} nodes and {EDGE_LIMIT} edges.</span>
+              Showing a list ranked by dependency count. The overview allows {OVERVIEW_NODE_LIMIT} nodes and {OVERVIEW_EDGE_LIMIT} edges.</span>
             {directoryProjection.folders.length > 0 && <select aria-label="Focus a folder" value="" onChange={event => {
               const folder = event.target.value;
               if (folder) changeScope({ folder, expanded: new Set([folder]) });
@@ -704,6 +705,9 @@ export default function App() {
             <button type="button" className="quiet-button" onClick={() => switchView('files')}>Open files view</button>
             <span>Search for a file to narrow the overview.</span>
           </div>}
+          {!focusedQuery && directoryProjection?.coarser && <p className="graph-message" role="status">
+            Showing a coarser overview to stay within the canvas limits. Search or open Files for more detail.
+          </p>}
           {focusedQuery?.limited && <p className="graph-message" role="status">
             {impactQuery ? 'The impact graph exceeds the canvas limits. The full list is available in the impact panel.'
               : 'This path exceeds the canvas limits. Inspect the full list of hops in the path finder.'}
@@ -731,6 +735,9 @@ export default function App() {
 
           <div className="canvas-frame">
             {loading && <AnalysisLoading message={analysisMessage[loading]} hasGraph={!!graph} onCancel={cancelAnalysis} />}
+            {!focusedQuery && directoryProjection?.limited && <OverviewList key={graphVersion + ':' + scopeLabel}
+              projection={directoryProjection} onSelect={node => node.folder
+                ? changeScope({ folder: node.id, expanded: new Set([node.id]) }) : focus(node.id)} />}
             {graph && canvasAvailable && <Suspense fallback={<div className="layout-status" role="status">Loading graph…</div>}>
               <GraphCanvas
                 cyRef={cyRef}
@@ -798,6 +805,20 @@ export default function App() {
     const cy = cyRef.current;
     if (cy) cy.zoom({ level: cy.zoom() * factor, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
   }
+}
+
+function OverviewList({ projection, onSelect }: { projection: ReturnType<typeof overviewProjection>;
+  onSelect: (node: ReturnType<typeof rankOverview>[number]['node']) => void }) {
+  const [limit, setLimit] = useState(30);
+  const ranked = useMemo(() => rankOverview(projection), [projection]);
+  return <section className="overview-list" aria-label="Ranked overview">
+    <ol className="relation-list">{ranked.slice(0, limit).map(({ node, count }) => <li key={node.id}>
+      <button className="node-link" type="button" onClick={() => onSelect(node)}>
+        <strong>{node.detail}</strong><small>{count} {count === 1 ? 'relationship' : 'relationships'}</small>
+      </button>
+    </li>)}</ol>
+    {limit < ranked.length && <button className="quiet-button" type="button" onClick={() => setLimit(limit + 30)}>Show more</button>}
+  </section>;
 }
 
 function LanguageCoveragePanel({ rows }: { rows: LanguageCoverage[] }) {

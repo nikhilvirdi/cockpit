@@ -208,21 +208,60 @@ test('folder overview compresses paths, lays out compounds, and opens aggregate 
 
 test('an expansion over the cap keeps the current map and offers a narrower view', async t => {
   const { page, errors } = await open(t);
-  const nodes = Array.from({ length: 94 }, (_, i) => ({ id: `wide/file-${i}.ts` }));
+  const nodes = Array.from({ length: 154 }, (_, i) => ({ id: `wide/file-${i}.ts` }));
   nodes.push({ id: 'other/leaf.ts' });
   await page.route('**/api/analyze', route => route.fulfill({ json: { nodes, edges: [] } }));
   await analyze(page, defaultRepo, true);
   await arranged(page);
   await tapFolder(page, 'wide');
-  await page.getByText(/Expanding wide would show 96 nodes/).waitFor();
+  await page.getByText(/Expanding wide would show 156 nodes/).waitFor();
   assert.equal((await canvasState(page)).nodes.length, 2);
   await page.getByRole('button', { name: 'Focus this folder' }).click();
-  await page.getByRole('button', { name: 'Open files view' }).waitFor();
-  assert.equal(await page.locator('.graph-surface canvas').count(), 0);
-  await search(page, 'wide/file-93.ts');
+  await page.getByText(/Showing a coarser overview/).waitFor();
   await arranged(page);
-  assert.deepEqual((await canvasState(page)).nodes.map(node => node.id), ['\0directory:wide', 'wide/file-93.ts']);
+  assert.deepEqual((await canvasState(page)).nodes.map(node => node.id), ['\0directory:wide']);
+  await search(page, 'wide/file-153.ts');
+  await arranged(page);
+  assert.deepEqual((await canvasState(page)).nodes.map(node => node.id), ['\0directory:wide', 'wide/file-153.ts']);
   assert.deepEqual(errors, []);
+});
+
+test('a Prometheus-sized overview opens with a graph', async t => {
+  const { page } = await open(t);
+  const files = Array.from({ length: 21 }, (_, i) => ({ id: `folder-${i}/main.go` }));
+  const packages = Array.from({ length: 113 }, (_, i) => ({
+    id: `package:${i}`, path: `example.org/project/package-${i}`, kind: 'package', language: 'go',
+  }));
+  const edges = Array.from({ length: 328 }, (_, i) => ({
+    from: files[Math.floor(i / 16)].id, to: packages[i % packages.length].id, kind: 'package', resolution: 'resolved',
+  }));
+  await page.route('**/api/analyze', route => route.fulfill({ json: { nodes: [...files, ...packages], edges } }));
+  await analyze(page, defaultRepo, true);
+  await arranged(page);
+  const canvas = await canvasState(page);
+  assert.equal(canvas.nodes.length, 134);
+  assert.equal(canvas.edges.length, 328);
+});
+
+test('the overview groups root files and packages before using a ranked list', async t => {
+  const { page } = await open(t);
+  const packages = Array.from({ length: 151 }, (_, i) => ({ id: `package:${i}`, path: `example.org/pkg-${i}`, kind: 'package' }));
+  const files = Array.from({ length: 151 }, (_, i) => ({ id: `dir-${i}/main.ts` }));
+  let graph = { nodes: [...packages, { id: 'src/main.ts' }], edges: [{ from: 'src/main.ts', to: 'package:0' }] };
+  await page.route('**/api/analyze', route => route.fulfill({ json: graph }));
+  await analyze(page, defaultRepo, true);
+  await page.getByText(/Showing a coarser overview/).waitFor();
+  await arranged(page);
+  assert.equal((await canvasState(page)).nodes.length, 2);
+  graph = { nodes: files, edges: [{ from: files[150].id, to: files[149].id }, { from: files[150].id, to: files[148].id }] };
+  await analyze(page, defaultRepo, true);
+  const list = page.getByRole('region', { name: 'Ranked overview' });
+  await list.waitFor();
+  assert.match(await list.getByRole('button').first().innerText(), /dir-150.*2 relationships/s);
+  await list.getByRole('button', { name: 'Show more' }).click();
+  assert.equal(await list.locator('li').count(), 60);
+  await list.getByRole('button', { name: /dir-150/ }).click();
+  await arranged(page);
 });
 
 test('measure the pinned and synthetic directory layouts', {

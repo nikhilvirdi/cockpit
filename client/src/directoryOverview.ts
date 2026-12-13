@@ -1,4 +1,4 @@
-import { EDGE_LIMIT, edgeKey, NODE_LIMIT, type GraphIndex, type ViewEdge, type ViewNode } from './graphView';
+import { edgeKey, type GraphIndex, type ViewEdge, type ViewNode } from './graphView';
 import { isTestPath } from './testFiles';
 
 interface Directory {
@@ -15,6 +15,8 @@ export interface DirectoryScope {
 }
 
 export const repositoryScope: DirectoryScope = { expanded: new Set() };
+export const OVERVIEW_NODE_LIMIT = 150;
+export const OVERVIEW_EDGE_LIMIT = 400;
 const directoryId = (path: string) => '\0directory:' + path;
 
 export function directoryTree(index: GraphIndex, hideTests: boolean, members?: ReadonlySet<string>) {
@@ -58,7 +60,7 @@ export function directoryTree(index: GraphIndex, hideTests: boolean, members?: R
 
 type DirectoryTree = ReturnType<typeof directoryTree>;
 
-export function projectDirectories(tree: DirectoryTree, scope: DirectoryScope) {
+export function projectDirectories(tree: DirectoryTree, scope: DirectoryScope, groupRoot = false) {
   const nodes: ViewNode[] = [];
   const owner = new Map<string, string>();
   const file = scope.file && tree.ancestors.has(scope.file) ? scope.file : undefined;
@@ -79,7 +81,18 @@ export function projectDirectories(tree: DirectoryTree, scope: DirectoryScope) {
   }
   const folder = scope.folder && tree.folders.get(scope.folder);
   if (folder) addFolder(folder);
-  else visit(tree.root);
+  else if (groupRoot && !branch) {
+    for (const child of tree.root.directories.values()) addFolder(child);
+    for (const node of tree.root.files) {
+      const id = node.package ? '\0overview:packages' : '\0overview:root-files';
+      const label = node.package ? 'Packages' : 'Root files';
+      if (!owner.has(id)) {
+        nodes.push({ id, label, detail: label, file: '', folder: true });
+        owner.set(id, id);
+      }
+      owner.set(node.id, id);
+    }
+  } else visit(tree.root);
 
   const grouped = new Map<string, ViewEdge>();
   for (const edge of tree.edges) {
@@ -99,8 +112,28 @@ export function projectDirectories(tree: DirectoryTree, scope: DirectoryScope) {
       if (edge.resolution !== 'resolved') group.resolution = 'heuristic';
     }
   }
-  return { nodes, edges: [...grouped.values()], limited: nodes.length > NODE_LIMIT || grouped.size > EDGE_LIMIT,
+  return { nodes, edges: [...grouped.values()], limited: nodes.length > OVERVIEW_NODE_LIMIT || grouped.size > OVERVIEW_EDGE_LIMIT,
     folders: [...(folder || tree.root).directories.values()].map(directory => ({ id: directoryId(directory.path), path: directory.path })) };
+}
+
+export function overviewProjection(tree: DirectoryTree, scope: DirectoryScope) {
+  const requested = projectDirectories(tree, scope);
+  if (!requested.limited) return { ...requested, coarser: false };
+  const deepest = Math.max(0, ...[...scope.expanded].map(id => tree.folders.get(id)?.path.split('/').length ?? 0));
+  const expanded = new Set([...scope.expanded].filter(id => (tree.folders.get(id)?.path.split('/').length ?? 0) < deepest));
+  const coarser = projectDirectories(tree, { ...scope, expanded }, true);
+  return coarser.limited ? { ...requested, coarser: false } : { ...coarser, coarser: true };
+}
+
+export function rankOverview(projection: ReturnType<typeof overviewProjection>) {
+  const counts = new Map<string, number>();
+  for (const { source, target, members } of projection.edges) {
+    const weight = members?.length ?? 1;
+    counts.set(source, (counts.get(source) ?? 0) + weight);
+    if (target !== source) counts.set(target, (counts.get(target) ?? 0) + weight);
+  }
+  return projection.nodes.map(node => ({ node, count: counts.get(node.id) ?? 0 }))
+    .sort((a, b) => b.count - a.count || a.node.detail.localeCompare(b.node.detail) || a.node.id.localeCompare(b.node.id));
 }
 
 export function revealDirectoryFile(tree: DirectoryTree, scope: DirectoryScope, id: string): DirectoryScope | undefined {
