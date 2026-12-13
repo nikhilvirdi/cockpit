@@ -3,7 +3,7 @@ import { isBuiltin } from 'node:module';
 import { Project, SyntaxKind, Node, ts } from 'ts-morph';
 import { DependencyGraph, DependencyIssue, ExternalImport, GraphEdge, GraphNode, GraphEngineOptions } from './types';
 import { walkDirectory, toPosixPath, SUPPORTED_EXTENSIONS, isSourceFile } from './scanner';
-import { loadTsConfig, loadTsConfigForFile, TsConfigInfo } from './tsconfig';
+import { configuredSourceFiles, loadTsConfig, loadTsConfigForFile, TsConfigInfo } from './tsconfig';
 import { resolveImportTarget } from './resolver';
 import { isCommonJsRequire } from './commonJs';
 import { sourceRange } from './sourceRange';
@@ -14,19 +14,20 @@ const graphProjects = new WeakMap<DependencyGraph, {
   rootDir: string;
   diagnostics: Set<ts.Diagnostic>;
   fileConfigs: Map<string, TsConfigInfo>;
+  excludedFiles?: string[];
 }>();
 
 export function getGraphProject(graph: DependencyGraph) {
   return graphProjects.get(graph);
 }
 
-export function createAnalysisProject(rootDir: string, files: string[], explicitConfig?: string) {
+export function createAnalysisProject(rootDir: string, files: string[], explicitConfig?: string,
+  configuredFiles?: Map<string, TsConfigInfo | undefined>, rootConfig = loadTsConfig(rootDir, explicitConfig)) {
   const projectFilesSet = new Set(files.map(file => path.resolve(file)));
-  const rootConfig = loadTsConfig(rootDir, explicitConfig);
   const diagnostics = new Set(rootConfig.diagnostics);
   const fileConfigs = new Map<string, TsConfigInfo>();
   for (const file of projectFilesSet) {
-    const config = explicitConfig ? rootConfig : loadTsConfigForFile(file, rootDir);
+    const config = configuredFiles?.get(file) ?? (explicitConfig ? rootConfig : loadTsConfigForFile(file, rootDir));
     fileConfigs.set(file, config);
     for (const diagnostic of config.diagnostics ?? []) diagnostics.add(diagnostic);
   }
@@ -83,9 +84,14 @@ export function buildDependencyGraph(targetPath: string, options?: GraphEngineOp
   const rootDir = path.resolve(targetPath);
 
   // Discover source files and retain the project for semantic analysis of the same snapshot.
-  const scannedFiles = walkDirectory(rootDir, name => isSourceFile(name) &&
-    SUPPORTED_EXTENSIONS.has(path.extname(name).toLowerCase()));
-  const context = createAnalysisProject(rootDir, scannedFiles, options?.tsConfigPath);
+  const discovered = walkDirectory(rootDir, name => (isSourceFile(name) &&
+    SUPPORTED_EXTENSIONS.has(path.extname(name).toLowerCase())) || /^(tsconfig|jsconfig)(?:\..+)?\.json$/i.test(name)).sort();
+  const sourceFiles = discovered.filter(isSourceFile);
+  const rootConfig = loadTsConfig(rootDir, options?.tsConfigPath);
+  const selected = configuredSourceFiles(rootDir, sourceFiles, options?.tsConfigPath, discovered.filter(file => !isSourceFile(file)));
+  const scannedFiles = [...selected.keys()];
+  const excludedFiles = sourceFiles.filter(file => !selected.has(file)).map(file => toPosixPath(path.relative(rootDir, file)));
+  const context = createAnalysisProject(rootDir, scannedFiles, options?.tsConfigPath, selected, rootConfig);
   const { project, projectFilesSet, fileConfigs } = context;
 
   // Construct nodes
@@ -206,7 +212,7 @@ export function buildDependencyGraph(targetPath: string, options?: GraphEngineOp
     ...(dependencyIssues.length && { dependencyIssues: dependencyIssues.sort((a, b) =>
       a.at.file.localeCompare(b.at.file) || a.at.startLine - b.at.startLine || a.at.startColumn - b.at.startColumn) })
   };
-  graphProjects.set(graph, context);
+  graphProjects.set(graph, { ...context, excludedFiles });
 
   return graph;
 }

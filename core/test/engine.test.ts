@@ -2,7 +2,7 @@ import * as path from 'path';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as assert from 'assert';
-import { buildDependencyGraph } from '../src';
+import { analyzeDependencyGraph, buildDependencyGraph } from '../src';
 
 function runTests() {
   const fixturePath = path.resolve(__dirname, 'fixtures/sample-project');
@@ -91,4 +91,33 @@ try {
   assert.deepEqual(buildDependencyGraph(root).edges, []);
 } finally {
   fs.rmSync(temporary, { recursive: true, force: true });
+}
+
+const monorepo = fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-ts-selection-'));
+try {
+  function write(file: string, content: string) {
+    const target = path.join(monorepo, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, content);
+  }
+  write('tsconfig.json', JSON.stringify({ files: [], references: [{ path: './app/tsconfig.build.json' }, { path: './lib' }] }));
+  write('app/tsconfig.build.json', JSON.stringify({ extends: './base.json' }));
+  write('app/base.json', JSON.stringify({ include: ['src/**/*.ts'], exclude: ['src/**/*.test.ts'] }));
+  write('lib/tsconfig.json', JSON.stringify({ files: ['entry.ts'], exclude: ['entry.ts'] }));
+  write('app/src/main.ts', 'import { entry } from "../../lib/entry"; export const run = () => entry();');
+  write('app/src/main.test.ts', 'export const skip = () => 1;');
+  write('app/tools.ts', 'export const skip = () => 1;');
+  write('lib/entry.ts', 'export const entry = () => 1;');
+  write('lib/other.ts', 'export const skip = () => 1;');
+  write('root.ts', 'export const skip = () => 1;');
+  const graph = analyzeDependencyGraph(buildDependencyGraph(monorepo));
+  assert.deepEqual(graph.nodes.map(node => node.id), ['app/src/main.ts', 'lib/entry.ts']);
+  assert.ok(graph.edges.some(edge => edge.from === 'app/src/main.ts' && edge.to === 'lib/entry.ts'));
+  const coverage = graph.languageCoverage?.[0];
+  assert.equal(coverage?.filesDiscovered, 6);
+  assert.equal(coverage?.filesAnalyzed, 2);
+  assert.equal(coverage?.status, 'complete');
+  assert.equal(coverage?.skippedGroups[0].count, 4);
+} finally {
+  fs.rmSync(monorepo, { recursive: true, force: true });
 }

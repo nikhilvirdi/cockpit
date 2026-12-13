@@ -91,17 +91,19 @@ export function analyzeDependencyGraph(
   const functionGraph = buildFunctionGraph(project, nodes, rootDir, diagnostics);
   const coverage = (['javascript', 'typescript'] as const).flatMap(language => {
     const files = nodes.filter(node => languageOf(node.id) === language);
-    if (!files.length) return [];
+    const excluded = (context?.excludedFiles ?? []).filter(file => languageOf(file) === language);
+    if (!files.length && !excluded.length) return [];
     const analyzed = new Set<string>();
     const skipped = new Map<string, SkipReason>();
+    for (const file of excluded) skipped.set(file, 'excluded');
     for (const file of files) {
       const source = project.getSourceFile(file.path)?.compilerNode;
       if (!source) skipped.set(file.id, 'unsupported');
       else if (compiler.getSyntacticDiagnostics(source).length) skipped.set(file.id, 'parse-error');
       else analyzed.add(file.id);
     }
-    return [languageCoverage(language, 'ts-morph', files.map(file => file.id), analyzed, skipped, [],
-      functionGraph.coverage === 'unavailable')];
+    return [languageCoverage(language, 'ts-morph', [...files.map(file => file.id), ...excluded], analyzed, skipped, [],
+      !!files.length && functionGraph.coverage === 'unavailable')];
   });
 
   return {

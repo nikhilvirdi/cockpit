@@ -12,8 +12,8 @@
     "commit": "f06c800d0c59f2a4a1b9ba65eb6cb61a84419be6",
     "language": "typescript",
     "baseline": {"files": 22, "dependencies": 31, "calls": 161},
-    "expected": {"files": 22, "dependencies": 31, "calls": 161},
-    "reference": {"tool": "Madge", "cockpit": 31, "reference": 31, "agreement": 31, "cockpitOnly": [], "referenceOnly": []}
+    "expected": {"files": 7, "dependencies": 17, "calls": 99},
+    "reference": {"tool": "Madge", "cockpit": 17, "reference": 17, "agreement": 17, "cockpitOnly": [], "referenceOnly": []}
   },
   {
     "repo": "go-chi/chi",

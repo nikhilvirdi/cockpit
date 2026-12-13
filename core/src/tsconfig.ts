@@ -39,17 +39,17 @@ export function workspaceSystem(rootDir: string) {
   return system;
 }
 
-function parseConfigFile(configPath: string, root: string) {
+function parseConfigFile(configPath: string, root: string, readDirectory?: ts.ParseConfigHost['readDirectory']) {
   const system = workspaceSystem(root);
   const filename = toPosixPath(configPath);
   const configFile = ts.readConfigFile(filename, system.readFile);
-  if (configFile.error) {
-    return { options: {}, references: undefined, diagnostics: [configFile.error] };
+  if (!configFile.config) {
+    return { options: {}, references: undefined, files: [], diagnostics: configFile.error ? [configFile.error] : [] };
   }
 
   const parsed = ts.parseJsonConfigFileContent(
     configFile.config,
-    system,
+    readDirectory ? { ...system, readDirectory } : system,
     path.dirname(configPath),
     undefined,
     filename
@@ -57,8 +57,9 @@ function parseConfigFile(configPath: string, root: string) {
   return {
     options: parsed.options,
     references: parsed.projectReferences,
-    // Cockpit discovers source files independently of the config's include/exclude lists.
-    diagnostics: parsed.errors.filter(error => error.code !== 18002 && error.code !== 18003)
+    files: parsed.fileNames,
+    diagnostics: [...(configFile.error ? [configFile.error] : []),
+      ...parsed.errors.filter(error => error.code !== 18002 && error.code !== 18003)]
   };
 }
 
@@ -67,6 +68,88 @@ const tsconfigCache = new Map<string, TsConfigInfo>();
 const configFileCache = new Map<string, TsConfigInfo>();
 
 const configNames = ['tsconfig.json', 'jsconfig.json', 'tsconfig.app.json', 'tsconfig.base.json'];
+
+type DirectoryEntries = { files: string[]; directories: string[] };
+// Use the pinned compiler's config glob rules with the already-discovered file tree.
+const { matchFiles } = ts as typeof ts & {
+  matchFiles(directory: string, extensions: readonly string[], excludes: readonly string[] | undefined,
+    includes: readonly string[] | undefined, caseSensitive: boolean, currentDirectory: string,
+    depth: number | undefined, entries: (directory: string) => DirectoryEntries, realpath: (file: string) => string): string[];
+};
+
+export function configuredSourceFiles(root: string, files: string[], explicitConfig?: string,
+  configPaths: string[] = []): Map<string, TsConfigInfo | undefined> {
+  const system = workspaceSystem(root);
+  const normalize = (filename: string) => {
+    const absolute = path.resolve(filename);
+    return system.useCaseSensitiveFileNames ? absolute : absolute.toLowerCase();
+  };
+  const sources = new Map(files.map(filename => [normalize(filename), filename]));
+  const projectRoot = normalize(root);
+  const entries = new Map<string, DirectoryEntries>();
+  function directoryEntries(directory: string): DirectoryEntries {
+    const key = normalize(directory);
+    const existing = entries.get(key);
+    if (existing) return existing;
+    const added: DirectoryEntries = { files: [], directories: [] };
+    entries.set(key, added);
+    const relative = path.relative(root, directory);
+    if (relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)) {
+      directoryEntries(path.dirname(directory)).directories.push(path.basename(directory));
+    }
+    return added;
+  }
+  for (const file of files) directoryEntries(path.dirname(file)).files.push(path.basename(file));
+
+  type ProjectConfig = { options: TsConfigInfo; files: Set<string> };
+  const projectsByDirectory = new Map<string, ProjectConfig[]>();
+  const visited = new Set<string>();
+  function addProject(filename: string) {
+    const key = normalize(filename);
+    if (visited.has(key) || !system.fileExists(filename)) return;
+    visited.add(key);
+    const directory = normalize(path.dirname(filename));
+    const parsed = parseConfigFile(filename, root, (directory, extensions, excludes, includes, depth) =>
+      matchFiles(toPosixPath(directory), extensions, excludes, includes, system.useCaseSensitiveFileNames,
+        toPosixPath(root), depth, directory => entries.get(normalize(directory)) ?? { files: [], directories: [] }, file => file));
+    const candidates = projectsByDirectory.get(directory) ?? [];
+    candidates.push({ options: readConfig(filename, root), files: new Set(parsed.files.map(normalize)) });
+    projectsByDirectory.set(directory, candidates);
+    for (const reference of parsed.references ?? []) {
+      const target = path.resolve(path.dirname(filename), reference.path);
+      addProject(system.directoryExists?.(target) ? path.join(target, 'tsconfig.json') : target);
+    }
+  }
+
+  if (explicitConfig) addProject(path.resolve(explicitConfig));
+  else {
+    const configurations = new Set(configPaths.map(filename => path.resolve(filename)));
+    for (const directory of new Set([...configurations].map(filename => path.dirname(filename)))) {
+      const preferred = configNames.map(name => path.join(directory, name)).find(file => configurations.has(file));
+      if (preferred) addProject(preferred);
+      else for (const filename of configurations) if (path.dirname(filename) === directory) addProject(filename);
+    }
+  }
+
+  if (!visited.size && !explicitConfig) return new Map(files.map(file => [file, undefined]));
+  const selected = new Map<string, TsConfigInfo>();
+  const nearest = new Map<string, ProjectConfig[]>();
+  const configured = [...projectsByDirectory.values()].flat();
+  for (const [key, file] of sources) {
+    const parent = normalize(path.dirname(file));
+    let candidates = nearest.get(parent);
+    if (!candidates) {
+      let directory = parent;
+      while (!projectsByDirectory.has(directory) && directory !== projectRoot) directory = path.dirname(directory);
+      candidates = projectsByDirectory.get(directory) ?? [];
+      nearest.set(parent, candidates);
+    }
+    const project = candidates.find(project => project.files.has(key))
+      ?? (!candidates.length ? configured.find(project => project.files.has(key)) : undefined);
+    if (project) selected.set(file, project.options);
+  }
+  return selected;
+}
 
 function readConfig(configPath: string, root: string): TsConfigInfo {
   const key = JSON.stringify([root, configPath]);
