@@ -56,3 +56,16 @@ Measured in headless Chromium at 1450 by 940 on the Windows machine above. Each 
 | 2,000-file workspace | One 20-file folder in focus | 21 / 19 | 175.3 | 12.4 |
 
 Chromium advanced 7 to 12 animation frames while the worker was pending. Both expanded cases rendered a compound folder. To reproduce after building the client, set `COCKPIT_OVERVIEW_BENCHMARK=1` and configure a pinned native analyzer image for the pinned Go workspace. Run `node --test --test-name-pattern 'measure the pinned' client/test/explorer.test.mjs` from the repository root.
+
+## Graph query time
+
+Measured on the machine above using the complete indexes from actual analysis results. Each median uses 1,000 queries after 200 warm-up calls. Path finder includes heuristic edges. Impact uses all depths. Timings cover traversal and result construction. Analysis, indexing, layout, and rendering are outside these measurements.
+
+| Workload | Graph | Shortest path (hops) | Impact (nodes) | Median path (µs) | Median impact (µs) |
+|---|---|---:|---:|---:|---:|
+| go-chi/chi (91 files) | Files | 1 | 6 | 2.6 | 3.3 |
+| go-chi/chi | Calls | 1 | 25 | 2.2 | 13.5 |
+| Synthetic (2,000 files) | Files | 19 | 19 | 22.4 | 8.1 |
+| Synthetic | Calls | 19 | 19 | 21.2 | 3.9 |
+
+The Go benchmark uses the first indexed edge in each graph. The synthetic project has 100 independent 20-file chains. The benchmark traverses one complete chain. These measurements describe the selected endpoints. Set `COCKPIT_ANALYZER_IMAGE` to a pinned native analyzer image, run `npm -w core run build`, then run `npm -w core exec -- tsx ../server/scripts/measure-queries.js`.

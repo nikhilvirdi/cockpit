@@ -2,6 +2,8 @@ export { buildDependencyGraph } from './engine';
 export { analyzeDependencyGraph, detectCycles } from './analysis';
 export { analyzeWorkspace } from './workspace';
 export { findDependencyPaths } from './dependencyPaths';
+export { findDependencyImpact } from './dependencyImpact';
+export type { ImpactDepth } from './dependencyImpact';
 export { nativeProtocolVersion, nativeTools, NativeAnalysisError, readNativeResult } from './native';
 export type { NativeLanguage, NativeProvider, NativeOutput } from './native';
 export { traceSymbolUsages, getEnclosingScopeName, isTypeOnlyReference } from './symbolUsage';

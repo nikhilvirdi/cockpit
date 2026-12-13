@@ -80,6 +80,10 @@ Path finder searches the full file or call index for the active view. Each hop f
 
 Heuristic edges are included by default and can be excluded. Unresolved edges are never traversed. When a search fails, the panel counts unresolved import and include sites in the endpoint files, or unresolved calls attributed to the endpoint functions. The chosen path opens its folders in the overview. If it exceeds the canvas limits, all hops remain available in the inspector list.
 
+#### Impact
+
+Impact searches the active graph's full incoming index to find dependents or callers. Depth measures the fewest hops back to the changed node. It starts at one hop and supports two, three, or all reachable hops. Each node counts once and the changed node is excluded from the total, including when a cycle returns to it. It follows resolved and heuristic edges. Its canvas shows the changed node and relationships between the affected nodes within scope. When the canvas limits are exceeded, the directory list still contains every result.
+
 #### Start here
 
 The orientation panel uses the full file index before display filters. It lists up to ten files, ordered by distinct incoming files and then path. Package nodes and self-links are excluded from these counts. It reports the number of cycle groups and the size of the largest group. Selecting a file opens its ancestor folders. Selecting the largest cycle filters the overview to that group and expands its folders when it fits. Selecting a hidden test file or a cycle containing one reveals test files.

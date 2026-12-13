@@ -352,6 +352,51 @@ test('path finder follows calls in Functions view', async t => {
   assert.deepEqual(errors, []);
 });
 
+test('impact shows the full directory list when a deeper result exceeds the canvas cap', async t => {
+  const { page, errors } = await open(t);
+  const root = 'lib/base.ts', direct = 'middle/api.ts', far = 'bin/run.ts';
+  const consumers = Array.from({ length: 95 }, (_, i) => `services/service-${i}.ts`);
+  const link = (from, to) => ({ from, to, kind: 'import', resolution: 'resolved' });
+  await page.route('**/api/analyze', route => route.fulfill({ json: {
+    nodes: [root, direct, far, ...consumers].map(id => ({ id })),
+    edges: [link(direct, root), link(root, direct), ...consumers.map(id => link(id, direct)), link(far, consumers[0])],
+  } }));
+  await analyze(page, defaultRepo, true);
+  await search(page, root);
+  await page.getByRole('complementary', { name: 'File inspector' }).getByRole('button', { name: 'Impact', exact: true }).click();
+  const impact = page.getByRole('complementary', { name: 'Impact' });
+  await impact.getByText('1 dependent in the analyzed graph.').waitFor();
+  await impact.getByRole('heading', { name: 'middle' }).waitFor();
+  await arranged(page);
+  assert.deepEqual((await canvasState(page)).nodes.filter(node => !node.id.startsWith('\0')).map(node => node.id).sort(), [root, direct]);
+  await impact.getByLabel('Depth', { exact: true }).selectOption('2');
+  await impact.getByText('96 dependents in the analyzed graph.').waitFor();
+  await impact.getByRole('heading', { name: 'services' }).waitFor();
+  await impact.getByRole('button', { name: /service-94\.ts/ }).waitFor();
+  await page.getByText(/The impact graph exceeds the canvas limits/).waitFor();
+  assert.equal(await page.locator('.graph-surface canvas').count(), 0);
+  await impact.getByLabel('Depth', { exact: true }).selectOption('all');
+  await impact.getByText('97 dependents in the analyzed graph.').waitFor();
+  await impact.getByRole('heading', { name: 'bin' }).waitFor();
+  await impact.getByRole('button', { name: /service-94\.ts/ }).click();
+  await page.getByRole('complementary', { name: 'File inspector' }).getByRole('button', { name: 'Close inspector' }).click();
+  await impact.getByText('97 dependents in the analyzed graph.').waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('impact follows incoming call edges in Functions view', async t => {
+  const { page, errors } = await open(t);
+  await chooseFolder(page, fixture);
+  await page.getByRole('button', { name: 'Functions', exact: true }).click();
+  await search(page, 'step', /^step\(\).*lib\/service\.ts/);
+  await page.getByRole('complementary', { name: 'Function inspector' }).getByRole('button', { name: 'Impact', exact: true }).click();
+  const impact = page.getByRole('complementary', { name: 'Impact' });
+  await impact.getByText(/callers? in the analyzed graph/).waitFor();
+  await impact.getByRole('button', { name: /^arrow\(/ }).waitFor();
+  assert.equal(await impact.getByRole('button', { name: /^leaf\(/ }).count(), 0);
+  assert.deepEqual(errors, []);
+});
+
 test('starts empty, blocks duplicate submissions and retains results through failure and retry', async t => {
   const { page, errors } = await open(t);
   const frame = page.locator('.canvas-frame');

@@ -30,6 +30,7 @@ interface Props {
   aggregate?: ViewEdge;
   aggregateEndpoints?: string[];
   onFileEdge: (id: string) => void;
+  onImpact: (id: string) => void;
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -147,7 +148,7 @@ function Endpoint({ role, node, onFocus }: { role: string; node: ViewNode; onFoc
 export default function FileInspector({
   view, index, selection, unresolved, canExplore, onClose, onFocus, onEdge, onFunctions, onFile, canOpenFile,
   callsForEdge, functions: callableIndex, moduleCalls, sourceEvidence, dependencyIssues, externalImports,
-  aggregate, aggregateEndpoints, onFileEdge,
+  aggregate, aggregateEndpoints, onFileEdge, onImpact,
 }: Props) {
   if (aggregate?.members) return <FolderDependencies key={aggregate.id} members={aggregate.members} endpoints={aggregateEndpoints}
     index={index} evidence={sourceEvidence} onClose={onClose} onFileEdge={onFileEdge} />;
@@ -242,6 +243,7 @@ export default function FileInspector({
                   {canExplore && !node.package && <button type="button" className="primary-button" onClick={() => onFunctions(node.file)}>Explore functions</button>}
                 </>
               )}
+              <button type="button" className="quiet-button" onClick={() => onImpact(node.id)}>Impact</button>
             </div>
 
             <Section title={functions ? 'Direct callees' : 'Direct dependencies'}>

@@ -5,6 +5,7 @@ import { filterFileList, walkDirectoryHandle } from './folderScanner';
 import type { FolderHandle, ScannedFolder } from './folderScanner';
 import { exclusionReport } from '../../core/src/exclusions';
 import { findDependencyPaths } from '../../core/src/dependencyPaths';
+import { findDependencyImpact, type ImpactDepth } from '../../core/src/dependencyImpact';
 import type { GraphData, InputMode, Selection, View } from './types';
 import { analyze } from './graphData';
 import { directoryTree, projectDirectories, repositoryScope, revealDirectoryFile, type DirectoryScope } from './directoryOverview';
@@ -14,6 +15,7 @@ import FileInspector from './components/FileInspector';
 import ExportPopover from './components/ExportPopover';
 import StartHere from './components/StartHere';
 import PathFinder, { type PathQuery } from './components/PathFinder';
+import ImpactView from './components/ImpactView';
 import { queryProjection } from './queryProjection';
 import { topFanIn } from './orientation';
 import { applyTheme, getStoredTheme, type Theme } from './theme';
@@ -81,6 +83,7 @@ export default function App() {
   const [functionState, setFunctionState] = useState<Exploration>(overview);
   const [functionFile, setFunctionFile] = useState<string>();
   const [pathQuery, setPathQuery] = useState<PathQuery>();
+  const [impactQuery, setImpactQuery] = useState<{ target: string; depth: ImpactDepth }>();
   const [queryInspection, setQueryInspection] = useState<Selection>(null);
 
   useEffect(() => {
@@ -94,13 +97,17 @@ export default function App() {
   const index = view === 'functions' ? indexed.functions : indexed.files;
   const state = view === 'functions' ? functionState : fileState;
   const setState = view === 'functions' ? setFunctionState : setFileState;
-  const inspection = pathQuery ? queryInspection : state.selection;
+  const queryOpen = !!(pathQuery || impactQuery);
+  const inspection = queryOpen ? queryInspection : state.selection;
   const paths = useMemo(() => pathQuery?.start && pathQuery.end
     ? findDependencyPaths(index, pathQuery.start, pathQuery.end, pathQuery.heuristic) : undefined,
   [index, pathQuery?.start, pathQuery?.end, pathQuery?.heuristic]);
   const shownPath = paths?.[pathQuery?.active ?? 0];
-  const focusedQuery = useMemo(() => shownPath && queryProjection(index, shownPath.nodes, shownPath.hops, view === 'overview', true),
-    [index, shownPath, view]);
+  const impact = useMemo(() => impactQuery && findDependencyImpact(index, impactQuery.target, impactQuery.depth), [index, impactQuery]);
+  const focusedQuery = useMemo(() => {
+    if (shownPath) return queryProjection(index, shownPath.nodes, shownPath.hops, view === 'overview', true);
+    if (impact && impactQuery) return queryProjection(index, [impactQuery.target, ...impact.dependents], impact.edges, view === 'overview');
+  }, [index, shownPath, impact, impactQuery, view]);
   const currentCycle = cycle ? graph?.analysis.cycles[Number(cycle)] : undefined;
   const directories = useMemo(() => directoryTree(indexed.files, hideTests, currentCycle && new Set(currentCycle)),
     [indexed.files, hideTests, currentCycle]);
@@ -112,7 +119,7 @@ export default function App() {
   const selectedFile = fileState.selection?.kind === 'node' ? fileState.selection.id : undefined;
   const selectedNode = inspection?.kind === 'node' ? index.byId.get(inspection.id) : undefined;
   const selectedEdgeId = inspection?.kind === 'edge' ? inspection.id : undefined;
-  const selectedEdge = selectedEdgeId ? ((pathQuery ? undefined : directoryProjection?.edges.find(edge => edge.id === selectedEdgeId))
+  const selectedEdge = selectedEdgeId ? ((queryOpen ? undefined : directoryProjection?.edges.find(edge => edge.id === selectedEdgeId))
     ?? index.byEdge.get(selectedEdgeId)) : undefined;
   const aggregate = selectedEdge?.members ? selectedEdge : undefined;
   const cycleEdges = useMemo(() => {
@@ -174,14 +181,22 @@ export default function App() {
   }
 
   function openPathFinder() {
+    setImpactQuery(undefined);
     setPathQuery({ start: selectedNode?.id, picking: selectedNode ? 'end' : 'start', heuristic: true, active: 0 });
     setQueryInspection(null);
     setQuery('');
     focusSearch();
   }
 
+  function openImpact(target: string) {
+    setPathQuery(undefined);
+    setImpactQuery({ target, depth: 1 });
+    setQueryInspection(null);
+  }
+
   function closeQuery() {
     setPathQuery(undefined);
+    setImpactQuery(undefined);
     setQueryInspection(null);
   }
 
@@ -202,7 +217,7 @@ export default function App() {
 
   function closeInspector() {
     select(null);
-    if (!pathQuery) focusSearch();
+    if (!queryOpen) focusSearch();
   }
 
   function toggleView(next: View) {
@@ -213,7 +228,7 @@ export default function App() {
   }
 
   function select(selection: Selection) {
-    if (pathQuery) {
+    if (queryOpen) {
       if (!selection || (selection.kind === 'edge' ? index.byEdge.has(selection.id) : index.byId.has(selection.id))) {
         setQueryInspection(selection);
       }
@@ -238,7 +253,7 @@ export default function App() {
   }
 
   function focus(id: string) {
-    if (pathQuery) return select({ kind: 'node', id });
+    if (queryOpen) return select({ kind: 'node', id });
     if (view === 'overview') {
       focusInOverview(id);
       return;
@@ -528,7 +543,7 @@ export default function App() {
   }
 
   function setInspection(edge: string) {
-    if (pathQuery) return select({ kind: 'edge', id: edge });
+    if (queryOpen) return select({ kind: 'edge', id: edge });
     if (directoryProjection && !directoryProjection.edges.some(item => item.id === edge)) {
       openFileEdge(edge);
       return;
@@ -642,7 +657,10 @@ export default function App() {
             <button type="button" className="quiet-button" onClick={() => switchView('files')}>Open files view</button>
             <span>Search for a file to narrow the overview.</span>
           </div>}
-          {focusedQuery?.limited && <p className="graph-message" role="status">This path exceeds the canvas limits. Inspect the full list of hops in the path finder.</p>}
+          {focusedQuery?.limited && <p className="graph-message" role="status">
+            {impactQuery ? 'The impact graph exceeds the canvas limits. The full list is available in the impact panel.'
+              : 'This path exceeds the canvas limits. Inspect the full list of hops in the path finder.'}
+          </p>}
           {!!graph?.languageCoverage?.length && <div className="coverage">
             <details>
               <summary>Language coverage</summary>
@@ -694,7 +712,7 @@ export default function App() {
                 onSelect={select}
                 directories={view === 'overview'}
                 layoutAnchor={view === 'overview' && !focusedQuery ? folderAnchor : undefined}
-                viewKey={graphVersion + ':' + view + (focusedQuery ? ':path' : hideTests ? ':notests' : '')}
+                viewKey={graphVersion + ':' + view + (focusedQuery ? impactQuery ? ':impact' : ':path' : hideTests ? ':notests' : '')}
               />
             </Suspense>}
             {graph && (view === 'functions' || filteredVisible.canExpand) && (
@@ -712,6 +730,9 @@ export default function App() {
           onPick={picking => { setPathQuery({ ...pathQuery, picking }); setQuery(''); focusSearch(); }}
           onHeuristic={heuristic => setPathQuery({ ...pathQuery, heuristic, active: 0 })}
           onPath={active => setPathQuery({ ...pathQuery, active })} onInspect={setInspection} /> :
+        impactQuery && impact && !queryInspection ? <ImpactView index={index} target={impactQuery.target} dependents={impact.dependents}
+          depth={impactQuery.depth} functions={view === 'functions'} onClose={closeQuery}
+          onDepth={depth => setImpactQuery({ ...impactQuery, depth })} onInspect={id => select({ kind: 'node', id })} /> :
         <FileInspector view={view} index={index} selection={inspection} unresolved={unresolved}
           aggregate={aggregate} aggregateEndpoints={aggregate && directoryProjection ? [aggregate.source, aggregate.target].map(id =>
             directoryProjection.nodes.find(node => node.id === id)?.detail ?? id) : undefined} onFileEdge={openFileEdge}
@@ -720,7 +741,7 @@ export default function App() {
           sourceEvidence={graph ? { source: graph.source, sourceExcerpts: graph.sourceExcerpts, files: indexed.files.byId, theme } : undefined}
           canExplore={!!functionGraph && functionGraph.coverage !== 'unavailable'}
           canOpenFile={file => indexed.files.byId.has(file)} onClose={closeInspector}
-          onFocus={focus} onEdge={setInspection} onFunctions={exploreFunctions} onFile={openFile}
+          onFocus={focus} onEdge={setInspection} onFunctions={exploreFunctions} onFile={openFile} onImpact={openImpact}
           callsForEdge={callsForEdge} functions={indexed.functions}
           moduleCalls={view !== 'functions' && selectedNode ? indexed.moduleCallsByFile.get(selectedNode.id) ?? [] : []} />}
       </div>
