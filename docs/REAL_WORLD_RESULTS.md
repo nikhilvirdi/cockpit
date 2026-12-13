@@ -6,13 +6,13 @@
 
 Times are cold and warm seconds from the browser action to a settled result. Peak memory is Node RSS, analyzer Docker memory, and Chromium renderer working set in MiB. R/H means resolved/heuristic. Unresolved sites are reported separately and excluded from the edge totals.
 
-| Repository | Tested commit | Supported files | Time (s) | Peak MiB, cold / warm | Coverage | File edges R/H | Call edges R/H | Limits hit | Verdict |
-|---|---|---:|---:|---|---|---:|---:|---|---|
-| nestjs/nest | `f4ec6fd9ff3881a2d8cc724b1c99de6be27048d3` | 2,390 | 51.12 / 51.34 | 1,565 / none / 495<br>1,485 / none / 580 | Stable JS/TS complete, functions partial | 5,773/1 | 11,008/923 | Snapshot 32 MiB | Useful view and queries. Internal aliases missing and export blocked. |
-| sqlalchemy/sqlalchemy | `c3c8a1f40d787ae9e693de7130454f491589daf9` | 681 | 52.98 / 42.51 | 124 / 1,024 / 190<br>99 / 1,024 / 208 | Stable Python failed | 0/0 | 0/0 | Native time and memory | Directory inventory only. No Python dependency graph. |
-| prometheus/prometheus | `d1b193ef81573662daefb7d03f52f08eb9f25d11` | 1,056 | 97.99 / 93.05 | 532 / 589 / 161<br>538 / 614 / 170 | Stable Go partial, JS/TS complete, Python failed | 1,701/0 | 931/16 | Overview 90 nodes and 260 edges | Offline import pairs agree. Blank default and very low verified Go coverage. |
-| google/guava | `c4f943ce26a7e84c3c37ddbe2e76116f88305541` | 3,209 | 67.65 / 72.46 | 243 / 735 / 206<br>248 / 720 / 252 | Experimental Java failed, Stable JS complete | 0/0 | 0/0 | Native time | Full Java graph unavailable under the default deadline. |
-| curl/curl | `b7510ab5051a901ee2797db102a230d8955ba19b` | 1,174 | 99.38 / 94.84 | 169 / 224 / 228<br>199 / 212 / 252 | Experimental C and C++ partial, Stable Python failed | 1,913/0 | 0/0 | Python native time, Git entry cap approached | Useful include evidence, no call graph, and weak setup guidance. |
+| Repository | Tested commit | Supported files | Time (s) | Peak MiB, cold / warm | Coverage | File edges R/H | Call edges R/H | Limits hit | Verdict | After |
+|---|---|---:|---:|---|---|---:|---:|---|---|---|
+| nestjs/nest | `f4ec6fd9ff3881a2d8cc724b1c99de6be27048d3` | 2,390 | 51.12 / 51.34 | 1,565 / none / 495<br>1,485 / none / 580 | Stable JS/TS complete, functions partial | 5,773/1 | 11,008/923 | Snapshot 32 MiB | Useful view and queries. Internal aliases missing and export blocked. | GitHub settled in 55.51 / 58.51 s. TypeScript verified 1,036 of 2,218 eligible. File edges 5,773/851, call edges 11,008/923. Exported and re-imported 29.09 MiB offline. |
+| sqlalchemy/sqlalchemy | `c3c8a1f40d787ae9e693de7130454f491589daf9` | 681 | 52.98 / 42.51 | 124 / 1,024 / 190<br>99 / 1,024 / 208 | Stable Python failed | 0/0 | 0/0 | Native time and memory | Directory inventory only. No Python dependency graph. | GitHub HEAD changed. The pinned folder settled in 44.73 / 45.86 s with 0 of 680 verified and zero edges. Both displayed explicit Python failure. |
+| prometheus/prometheus | `d1b193ef81573662daefb7d03f52f08eb9f25d11` | 1,056 | 97.99 / 93.05 | 532 / 589 / 161<br>538 / 614 / 170 | Stable Go partial, JS/TS complete, Python failed | 1,701/0 | 931/16 | Overview 90 nodes and 260 edges | Offline import pairs agree. Blank default and very low verified Go coverage. | GitHub settled in 50.39 / 47.64 s and drew 134 nodes and 328 edges both times. Go verified 15 of 784. File and call edge counts match. |
+| google/guava | `c4f943ce26a7e84c3c37ddbe2e76116f88305541` | 3,209 | 67.65 / 72.46 | 243 / 735 / 206<br>248 / 720 / 252 | Experimental Java failed, Stable JS complete | 0/0 | 0/0 | Native time | Full Java graph unavailable under the default deadline. | Pinned GitHub cold settled in 50.44 s with 0 of 3,207 Java files verified. Warm stream failed at 104.47 s and retained the previous graph. |
+| curl/curl | `b7510ab5051a901ee2797db102a230d8955ba19b` | 1,174 | 99.38 / 94.84 | 169 / 224 / 228<br>199 / 212 / 252 | Experimental C and C++ partial, Stable Python failed | 1,913/0 | 0/0 | Python native time, Git entry cap approached | Useful include evidence, no call graph, and weak setup guidance. | GitHub settled in 107.09 / 92.78 s with identical edge counts. In paired folder uploads the CMake database raised verified C files from 174 to 304 and resolved calls from 0 to 4,550. |
 
 ## Test setup
 
@@ -176,3 +176,148 @@ The dedicated tree held **2,265,652,885 bytes (2.11 GiB)** before deletion. That
 | 6 | Usability problem | Most evidence ranges lost their excerpts in the large graphs. Many inspected relationships have only locations, and local imports have no GitHub fallback. | 1 to 3 days | Blocks a fully offline evidence walkthrough of large snapshots. |
 | 7 | Messaging problem | Partial Go and C coverage can leave real entry points missing with no language-specific gap beside the entry list. Curl's compile commands advice gives no actionable path. | 1 to 2 days | Yes for a demo centered on entry-point discovery or C setup. |
 | 8 | Usability problem | Overloads show identical names until the file line is compared, and hub graphs use dense, clipped labels. Java reference-only path hops can be labeled Import. | 1 to 3 days | A guided demo is possible. Large hub navigation remains awkward. |
+
+## Follow-up measurements
+
+The follow-up started from a clean tree with the trust fixes committed as `a8fc819` (coverage), `dd4446b` (TypeScript aliases) and `4072702` (golden coverage assertions). The six-repository golden run passed before and after the product changes with the same graph counts and coverage assertions. The captures below use the newer native analyzer image `cockpit-direct:coverage-audit`. GitHub URLs are checked against each recorded SHA since the input analyzes the repository's current HEAD. The transport replay isolates the changed browser and HTTP path using the same captured graph on both sides. The overview (`5c451c3`), compression and snapshot encoding (`a7d1f5f`), and progress stream (`7b0ce91`) are separate commits.
+
+The build and lint passed. With the pinned image configured for native integration tests, `npm test` passed 15 server and 37 client tests plus the core suite. Two server cases requiring special test images were skipped. The browser fixture suite passed 35 checks with four opt-in checks skipped. The live Guava cancellation and curl folder comparison ran separately.
+
+One Chromium harness wait for DevTools response completion did not settle even though the app had a graph. The fresh retry used the app's loading state and canvas as the completion checks and bounded the DevTools wait to 1.5 s. The settled browser times below include up to 1.5 s from that wait. The analysis and worker measurements use separate clocks and omit that wait. Missing DevTools byte or body timing samples are left unreported.
+
+### Overview
+
+Replaying the pinned Prometheus graph reproduced the blank canvas on the original browser build. The 113 root package nodes and 21 folders produced 134 nodes and 328 edges, and the original code refused the whole projection at 90 nodes or 260 edges. No edges were lost from the index. A Chromium regression test exercises the same visible counts. The current build uses 150 nodes and 400 edges for the directory overview. File, function and other focused detail projections retain 90 nodes and 260 edges. An expansion that exceeds the limit preserves the visible map and offers narrower focus. An oversized initial view tries the next coarser representation, including grouping root files and packages. If that also exceeds the limits, the browser shows a list ordered by visible dependency connections and keeps the folder and file actions available. Tests exercise both fallback outcomes.
+
+The harness expanded real folders breadth first within each limit and used the production ELK worker and Cytoscape canvas in Chromium. Layout measures the worker round trip. Draw measures from the worker reply to the first settled canvas draw. Values are medians of three trials except where noted. The larger NestJS projections were the slower case and drove the 150/400 choice.
+
+| Repository | Cap, nodes / edges | Visible nodes / edges | Layout (ms) | Draw (ms) |
+|---|---:|---:|---:|---:|
+| NestJS | 90 / 260 | 90 / 245 | 370.5 | 601.1 |
+| NestJS | 150 / 400 | 150 / 397 | 493.0 | 780.2 |
+| NestJS | 300 / 800 | 233 / 800 | 685.4 | 1,765.5 |
+| NestJS | 500 / 1,500 | 500 / 1,452 | 1,178.1 | 3,180.6 |
+| Prometheus | 90 / 260 | 134 / 328, refused | Unavailable | Unavailable |
+| Prometheus | 150 / 400 | 150 / 347 | 376.2 | 394.4 |
+| Prometheus | 300 / 800 | 300 / 561 | 562.6 | 794.9 |
+| Prometheus | 500 / 1,500 | 500 / 842 | 727.0 and 915.6 | 1,148.3 and 1,237.0 |
+
+The third Prometheus 500/1,500 trial was still arranging its graph when sampled. The new limit bounds draw cost and keeps the default visible. A visible view can still lack cross-folder edges or have gaps in verified coverage.
+
+Both Prometheus GitHub reruns matched the pinned SHA and displayed the 134-node, 328-edge overview. Worker time was 478.4 and 353.6 ms and draw was 43.9 and 28.1 ms. Clone took 3.51 and 4.69 s and workspace analysis took 43.78 and 40.41 s. The large change in workspace time compared with the first report happened before graph transfer and layout. This run used the newer pinned analyzer image and did not isolate which environment or host conditions explain that change. Node, Docker, and renderer peaks were 563.7, 616.8, and 258.2 MiB cold and 611.4, 568.7, and 282.1 MiB warm. The earlier renderer settled on a limit screen. The after renderer drew the graph.
+
+Go verified 15 of 784. JavaScript verified 5 of 8 eligible, TypeScript 37 of 236, and Python 0 of 4. The earlier report's JS/TS 'complete' label measured the prior definition of analyzed. The current verified-share status is partial for both. File and call counts stayed at 1,701 and 947, with 1,450 unresolved dependency sites and 14,514 unresolved or ambiguous call sites. The 6,173,573-byte snapshot loaded with the API blocked.
+
+### Response and snapshots
+
+The pinned post-trust-fix NestJS result occupied **86,880,831 bytes** as plain JSON (82.86 MiB). The stress run's 86,601,923 bytes came from the earlier resolver. The newer capture had 6,624 file edges and 11,931 call edges. Field sizes below measure each serialized value separately and exclude its key and outer punctuation.
+
+| Field | Bytes | Share of result |
+|---|---:|---:|
+| Function graph | 72,699,156 | 83.68% |
+| Symbol usage | 10,430,543 | 12.01% |
+| File or package edges | 2,317,345 | 2.67% |
+| Source excerpts | 524,093 | 0.60% |
+| Dependency issues | 434,331 | 0.50% |
+| File or package nodes | 286,869 | 0.33% |
+| External imports | 174,341 | 0.20% |
+| Other fields and outer structure | 14,153 | 0.02% |
+
+Within the function graph, unresolved call sites used 41,884,042 bytes, function nodes 12,273,596, call edges 11,024,353, diagnostics 6,729,414 and module calls 787,667. The excerpt budget is unrelated to the dominant fields. Gzip alone brought the wire payload to **4,353,288 bytes**. The browser still had to parse the full expanded JSON. Interning repeated strings reduced the prototype to 49.57 MB. Removing evidence exactly recoverable from call sites or issue locations reduced it to 40.88 MB. Packing source ranges brought the implemented format to **29,328,001 bytes** before gzip and **2,933,532 bytes** after gzip, excluding stream framing. The exported JSON snapshot was **30,500,699 bytes** (29.09 MiB) and re-imported with the same file and call edge counts. The call graph stays available from the original result. Snapshots retain the 32 MiB file and gzip decompression limits. Tests cover old snapshots, invalid references, excessive nesting and oversized gzip input.
+
+| Chromium replay measure | Plain JSON, cold / warm | Compact with gzip, cold / warm |
+|---|---:|---:|
+| JSON parse (ms) | 279.5 / 187.5 | 107.9 / 116.2 |
+| Click to first canvas (ms) | 1,707 / 1,277 | 1,005 / 820 |
+| Sampled renderer working set (MiB) | 422.9 / 608.7 | 405.4 / 618.2 |
+| Sampled JS heap (MiB) | 114.5 / 198.2 | 166.6 / 301.2 |
+
+The replay excludes Git and analysis. JSON parse measures `JSON.parse`; decoding references and normalizing the graph also take browser time. The faster parse and lower wire size did not yield a warm memory saving. Heap use while decoding or replacing a large graph remains a concern.
+
+The two live NestJS GitHub runs matched the original SHA. Git took 3.27 and 4.12 s, and workspace analysis took 47.59 and 49.57 s. Chromium parsed the compact result in 110.6 and 95.7 ms. The four-node overview took 274.9 and 108.4 ms in the worker, then 6.9 and 12.8 ms to draw. Renderer working set peaked at 454.5 and 458.5 MiB, JS heap at 165.7 and 206.5 MiB, and Node at 1,740.6 and 1,773.9 MiB. The server-side measurement includes the scratch observer's raw JSON serialization. The compact export downloaded at 30,500,701 bytes and loaded with the analysis API blocked. The file-edge increase from 5,774 to 6,624 is the previously committed TypeScript alias change. Call counts are identical.
+
+### Request progress and cancellation
+
+The earlier server exposed one final JSON response, which left the browser unable to distinguish cloning, discovery and analysis. Browser requests now opt into newline-delimited stage events on that same request. The current labels cover acquisition, discovery, each detected language, graph construction and transfer. Existing clients can still request JSON. The API test reads the acquire event before aborting a compressed response during repository acquisition, then confirms workspace cleanup. The browser tests cover progress labels and protection against a canceled response replacing a newer result.
+
+In the original observed NestJS capture, response headers arrived at 46.46 s. In the two new live runs, the acquisition stage appeared about 92 and 100 ms after timing started. Transfer appeared at 53.22 and 56.30 s.
+
+On the live SQLAlchemy run, GitHub returned `9a038afe71595aa9904de946baec8d10ff50a0a6`, ahead of the pinned commit. That SHA settled in 34.82 and 53.35 s. Python verified 0 of 681 in both runs. The cold warning displayed “Python analysis failed. The isolated analyzer was killed (exit 137). It may have reached its memory limit. No edges were returned.” Warm displayed “Python analysis failed. The isolated analyzer timed out. No edges were returned.” Both peaked at 1,024 MiB in Docker. The two inventory canvases each showed seven nodes and zero edges. These measurements describe the new HEAD.
+
+The original pinned SQLAlchemy checkout was reanalyzed through the folder picker. Archive extraction took 2.05 and 2.16 s, and workspace analysis 38.11 and 39.07 s. Both runs reported exit 137 and zero dependency and call edges. The UI showed seven directory nodes and the failure warning. Node, Docker, and renderer peaks were 121.8, 1,008.0, and 161.8 MiB cold and 118.0, 1,000.0, and 253.2 MiB warm. The 76,125-byte folder snapshot loaded with the API blocked. Changing acquisition paths did not recover Python analysis.
+
+On Guava's cold run, the browser showed acquisition, JS/TS, Java, build and transfer. Git took 4.58 s and workspace analysis 45.05 s. Docker recorded Java create to start in 0.23 s and exit 1 after 40.40 s. The UI said “Java analysis failed. The isolated analyzer exited unsuccessfully. No edges were returned.” Java verified none of its 3,207 files and JavaScript verified both eligible files. The directory inventory contained six nodes and no edges. Node, Docker, and the renderer peaked at 368.6, 720.8, and 115.7 MiB. The previously reported Java timeout is one failure mode. The cold rerun failed before the deadline.
+
+On warm Guava, the Java container exited 137 in 15.07 s and Docker destroyed it. Docker recorded no OOM event. The browser stayed on Java until the stream failed, then showed “network error” and offered retry. Node, Docker, and the renderer peaked at 342.7, 214.1, and 185.0 MiB. There was no final graph event, so there is no warm coverage or edge count for that request. The previous graph remained visible and exported to a 587,126-byte snapshot. The cause of the response interruption remains unresolved.
+
+The separate Guava cancellation check loaded the completed cold graph from its snapshot, started a real GitHub analysis, waited for the Java stage and the live analyzer container, then clicked Cancel. Chromium recorded `net::ERR_ABORTED`. All six node IDs and the edge set stayed the same. Docker no longer listed `cockpit-native-30b2fe8d-6d30-4122-819d-9b2037ae3ada`, and the request workspaces `cockpit-repo-cxVqFz` and `cockpit-native-5hGUYd` were gone. This was a separate request from the warm network failure.
+
+### Curl profile and compilation database
+
+The pinned local capture without a compilation database spent **84.10 s** in workspace analysis, excluding Git. The C/C++ provider took **37.04 s** and the Python provider took **46.90 s**. Excerpt retention took **178 ms**. C verified 174 of 1,116 files, C++ verified 0 of 2, and Python verified 0 of 56. The capture returned 1,779 resolved includes and zero call edges. The earlier 1,913 includes came from a different native run. Clang has an internal wall budget and the result can vary with which translation units finish.
+
+Earlier Docker events measured 31.85 s cold and 27.10 s warm from Clang container start to exit, and 44.63 s cold and 44.54 s warm for Python. The provider times include preparation, the native process and result handling. They do not isolate container startup or header parsing. Clang runs its translation units in one process, so per-file host process spawning does not account for the time. Two sequential native providers dominate this capture. Skipping Python or changing Clang's time budget would change analysis coverage, so the curl profiler did not change their behavior.
+
+The follow-up GitHub cold run matched the pinned curl SHA. Clang's Docker create-to-start interval was **0.26 s**, followed by **33.55 s** from start to exit. Python took **0.24 s** from create to start and **44.75 s** from start to forced exit. The 40.02 s C/C++ and 48.36 s Python browser stage intervals also cover source staging and result handling. These timings rule out container startup as the dominant cost. Header work remains inside the Clang process total. The run verified 175 of 1,116 C files, produced 1,913 resolved includes and returned zero call edges.
+
+A throwaway Linux container with CMake 3.31.6 and Clang 19 configured the pinned curl source with optional integrations, examples and tests disabled. Configure took 142.5 s and generation 23.0 s. It produced a 438,845-byte `compile_commands.json` with 254 commands for 238 distinct source files and a 20,994-byte generated configuration header. For the configured folder upload, the generated header was copied into the upload tree and its compiler include paths were remapped to the analyzer mount. The analyzer sandbox retained the same offline, read-only settings for both uploads.
+
+| Curl folder-upload result | Without database | With database and generated header |
+|---|---:|---:|
+| Browser settled (s) | 99.11 | 99.65 |
+| Workspace analysis (s) | 88.45 | 88.39 |
+| C verified / discovered | 174 / 1,116 | 304 / 1,117 |
+| C++ verified / discovered | 0 / 2 | 0 / 2 |
+| Python verified / discovered | 0 / 56 | 0 / 56 |
+| File edges, resolved / heuristic | 1,818 / 0 | 1,275 / 0 |
+| Call edges, resolved / heuristic | 0 / 0 | 4,550 / 0 |
+| Unresolved includes | 522 | 164 |
+| Unresolved or ambiguous calls | 4 | 1,777 |
+| Overview nodes / edges | 7 / 0 | 8 / 2 |
+| Snapshot (bytes) | 812,506 | 5,867,071 |
+
+The generated header accounts for the extra discovered C file. The configured graph recorded compilation context on 1,274 of 1,275 include edges and listed 2,172 callables, up from one. The C skip counts for missing compile commands fell from 660 to 144 while unsupported rose from 250 to 668. Cockpit also reported conflicting commands and Clang exhausting its translation-unit budget. The configured result still missed the CLI entry point. This experiment represents one Linux build configuration. It does not establish a complete graph for curl's other build options and targets. Both folder snapshots loaded with the analysis API blocked.
+
+The two pinned curl GitHub runs without a database returned the same 1,913 resolved includes, 845 unresolved includes, zero call edges and four unresolved call sites. Both verified 175 of 1,116 C files, zero of two C++ files and zero of 56 Python files. Git took 14.52 and 9.42 s. Workspace analysis took 88.76 and 81.24 s. Node, Docker, and renderer peaks were 177.6, 212.4, and 171.8 MiB cold and 174.8, 214.3, and 186.3 MiB warm. Both views displayed seven directory nodes and zero visible edges. The 978,200-byte GitHub snapshot loaded offline.
+
+### Browser checks at scale
+
+No GitHub rerun reported an ingestion limit. The closest measured checkout was curl at the original 4,694 of 5,000 entries. Screens were captured at 1550 by 1000. The four-node NestJS overview is easy to read. The Prometheus overview renders its full projection, but 113 root package nodes push the fitted layout into a narrow, faint column. Its labels need zoom before they help a new reader orient. SQLAlchemy and Guava show directory inventories with prominent analyzer failure warnings. Curl's configured overview visibly adds dependencies between `lib`, the public headers and the generated header folder.
+
+Each completed repository result was imported with all analysis API requests blocked. The feature checks below sent zero API requests. Folder expansion times start when ELK receives the job and omit browser automation waits. Impact uses all depths. Both zero-result dependency checks come from failed native graphs.
+
+| Repository | Largest-folder expansion | ELK / draw (ms) | Path query | Impact |
+|---|---|---:|---|---|
+| NestJS | `packages`, 14 nodes and 51 edges | 764.8 / 67.1 | Three five-hop paths | 1,718 dependents, list |
+| SQLAlchemy | `test`, 19 nodes and zero edges | 393.2 / 21.5 | No path, zero unresolved sites at endpoints | Zero dependents |
+| Prometheus | `web`, 140 nodes and 346 edges | 1,454.1 / 119.7 | Six-hop and seven-hop alternatives | 36 dependents, graph and list |
+| Guava | `android`, nine nodes and zero edges | 472.9 / 16.8 | No path, zero unresolved sites at endpoints | Zero dependents |
+| curl | `tests`, 20 nodes and zero edges | 454.6 / 12.5 | One three-hop include path | 316 dependents, list |
+
+- NestJS's common barrel led direct fan-in with 1,147 dependents, up from 723 in the original run. The alias edges raised the all-depth Impact result from 864 to 1,718. The panel showed 18 cycle groups, largest 67 files, and no entry points. The function inspector for `Test.createTestingModule` still showed 550 resolved callers. The leading third-party names remained `rxjs`, `supertest` and `@nestjs/graphql`.
+- Prometheus's Mantine API module still led direct fan-in with 28 dependents. The panel showed zero entry points, nine cycle groups and a largest cycle of 17 files. The `decodePanelOptionsFromURLParams` inspector showed 36 resolved callers and two resolved callees. The leading third-party names were `github.com/prometheus/common`, React and `github.com/prometheus/client_golang`. Go had 536 unsupported or unverified files and 233 with unresolved symbols.
+- SQLAlchemy and Guava had no connected callable, comparable dependency edge or third-party name on the full-repository runs. Their zero fan-in reflects the directory inventories left by failed analyzers.
+- Curl still had one fallback callable with no call edges. The configured folder result returned one cycle group of four files. It identified no entry point and no third-party package names.
+
+I sampled 30 edges across the three repositories with edges. All 10 Prometheus and all 10 curl locations opened in the inspector and matched the pinned source. Eight NestJS locations opened and matched. The source text and targets agreed for the other two NestJS call sites, `Body(new ParseIntPipe())` and `new ExpressAdapter(express())`. The harness could not select their callers in the function search, so those two inspector checks remain unverified. The sample found no source relationship mismatch.
+
+The reference checks used the same earlier scope. Madge 8.0.0 ran from the pinned NestJS checkout with its root `tsconfig.json`, restricted to the analyzed TypeScript endpoints in `packages` and `integration` and excluding `*.spec.ts` consumers. Both tools returned 3,396 pairs, with zero differences. This confirms the previous resolver change's 432 recovered pairs for that filter. On Prometheus, offline `go list -deps -e` and Cockpit both returned 538 non-test local package pairs. A preliminary count also found 41 Cockpit pairs with external target packages, outside the offline local-package reference.
+
+| Snapshot evidence | Candidate ranges | Retained | Omitted nonempty | Text units omitted | Truncated ranges / text units |
+|---|---:|---:|---:|---:|---:|
+| NestJS | 158,880 | 2,927 | 155,953 | 37,115,781 | 205 / 319,993 |
+| SQLAlchemy | 0 | 0 | 0 | 0 | 0 / 0 |
+| Prometheus | 30,831 | 3,021 | 27,810 | 7,762,649 | 248 / 402,249 |
+| Guava | 4 | 4 | 0 | 0 | 0 / 0 |
+| curl, GitHub | 2,763 | 2,763 | 0 | 0 | 1 / 1,254 |
+
+The compact encoding kept the existing excerpt budgets. The retained text still matched the pinned checkouts. Exporting NestJS now works, while most of its evidence still consists of source locations.
+
+### Remaining issues and follow-up artifacts
+
+1. **Native coverage.** Prometheus still verifies 15 of 784 Go files in the pinned offline capture. SQLAlchemy and Guava need a new measured run under the retained analyzer limits. This blocks a broad native graph demo.
+2. **Interrupted analysis stream.** Warm Guava lost its response after Java had already exited. The retained graph and retry action limited the disruption. The connection failure still needs a reproduction that identifies the fault.
+3. **Large result memory.** The compact NestJS transfer parses faster and fits the snapshot cap. Warm replay still peaked at 301.2 MiB of JS heap, roughly 103 MiB above the plain replay. The live observer sampled about 1.73 GiB of server RSS. This matters on memory-constrained devices.
+4. **Curl analysis time and missing context.** Sequential providers accounted for almost all of the analyzer wall time, including a Python timeout. The database recovered thousands of calls. Default fallback still has no call edges, and the UI's compilation guidance assumes familiarity with the build system.
+
+The follow-up scratch directory is `C:\Users\Asus\AppData\Local\Temp\cockpit-followup-bench`. The final inventory measured **445,130,645 bytes (424.51 MiB) in 24,409 distinct files**. It held all five checkouts, browser profiles, screenshots, response and snapshot files, and curl's generated configuration. The standard application build also refreshed `core/dist` and `client/dist`. The only follow-up image is `cockpit-followup-cmake:throwaway`, `sha256:bc2cc1cfb2c53b5ef0fc9e3f446786ab075a4adb2824f6d5df2aac38a5968b30`. The final inventory found no test-owned process or native analyzer container still active. The scratch directory and throwaway image are the deletion targets after the report commit. The pinned golden checkouts and analyzer images remain outside cleanup scope.
