@@ -20,6 +20,8 @@ Cockpit turns source code into interactive dependency graphs with links to the c
 
 Install [Node.js](https://nodejs.org/) using the version in [.nvmrc](.nvmrc). Install Git if you want Cockpit to fetch public GitHub repositories. Open a terminal in the Cockpit checkout.
 
+If backend port `4000` is busy, choose a free port and set the same `PORT` in both terminals before starting either service. For example, set `$env:PORT = '4001'` in PowerShell or `export PORT=4001` in Bash or Zsh.
+
 ```sh
 npm ci
 npm run build
@@ -32,7 +34,7 @@ Leave the backend running. Start the frontend from another terminal in the same 
 npm run dev:client
 ```
 
-Open the **Local** URL Vite prints, normally `http://localhost:5173/`. Keep both terminals open. Choose **Local folder** to analyze your project or the [included TypeScript sample](core/test/fixtures/analysis-project). Choose **Examples** to open a saved analysis. Docker is optional for this quick start.
+Open the **Local** URL Vite prints, normally `http://localhost:5173/`. Vite selects another port if its default is busy. Keep both terminals open. Choose **Local folder** to analyze your project or the [included TypeScript sample](core/test/fixtures/analysis-project). Choose **Examples** to open a saved analysis. Docker is optional for this quick start.
 
 ## Quick start with Docker
 
