@@ -1,6 +1,7 @@
 import * as path from 'path';
 import * as assert from 'assert';
-import { buildDependencyGraph, analyzeDependencyGraph } from '../src';
+import { Project } from 'ts-morph';
+import { buildDependencyGraph, analyzeDependencyGraph, traceSymbolUsages, type GraphEdge } from '../src';
 
 export function runSymbolUsageTests() {
   const fixturePath = path.resolve(__dirname, 'fixtures/symbol-project');
@@ -85,3 +86,30 @@ export function runSymbolUsageTests() {
 }
 
 runSymbolUsageTests();
+
+const virtualRoot = path.resolve(__dirname, 'fixtures/symbol-project');
+const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { allowJs: true } });
+const sources = {
+  'shape.ts': 'export interface Thing { name: string }',
+  'value.ts': 'export const value = 1;',
+  'a.js': `import { Thing } from './shape.js';
+import { value } from './value.js';
+/** @param {Thing} item */
+export function use(item) { return /** @type {Thing} */ (item).name + value; }`,
+  'b.js': "import { value } from './value.js'; export const data = { value };",
+};
+const nodes = Object.entries(sources).map(([id, text]) => {
+  const file = path.join(virtualRoot, id);
+  project.createSourceFile(file, text);
+  return { id, path: file };
+});
+const dependency = (from: string, to: string): GraphEdge => ({ from, to, kind: 'import', resolution: 'resolved', evidence: [] });
+const usages = traceSymbolUsages(project, nodes,
+  [dependency('a.js', 'shape.ts'), dependency('b.js', 'value.ts'), dependency('a.js', 'value.ts')], virtualRoot);
+assert.deepStrictEqual(usages.map(({ importedSymbol, usedInFile, line, typeOnly, declaration }) =>
+  [importedSymbol, usedInFile, line, typeOnly, declaration?.file]), [
+  ['Thing', 'a.js', 3, true, 'shape.ts'],
+  ['Thing', 'a.js', 4, true, 'shape.ts'],
+  ['value', 'a.js', 4, false, 'value.ts'],
+  ['value', 'b.js', 1, false, 'value.ts'],
+]);

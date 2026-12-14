@@ -2,6 +2,7 @@ import * as path from 'path';
 import {
   Project,
   Node,
+  type SourceFile,
   SyntaxKind,
   ts,
   PropertyAccessExpression,
@@ -128,7 +129,6 @@ export function traceSymbolUsages(
 
   const usages: SymbolUsageItem[] = [];
   const visitedKeySet = new Set<string>();
-  const referencesByFile = new Map<string, Map<ts.Symbol, Node[]>>();
   const checker = project.getTypeChecker().compilerObject;
   const declarations = new Map<ts.Symbol, SourceRange | undefined>();
 
@@ -158,34 +158,51 @@ export function traceSymbolUsages(
     }
   }
 
-  // Iterate over every import edge in the graph: consumerFile (from) imports from supplierFile (to)
+  const edgesByConsumer = new Map<string, GraphEdge[]>();
   for (const edge of edges) {
-    const fromFile = edge.from;
-    const toFile = edge.to;
+    const dependencies = edgesByConsumer.get(edge.from) ?? [];
+    dependencies.push(edge);
+    edgesByConsumer.set(edge.from, dependencies);
+  }
 
+  for (const [fromFile, dependencies] of edgesByConsumer) {
     const consumerNode = nodeMap.get(fromFile);
     if (!consumerNode) continue;
 
     const sourceFileA = project.getSourceFile(consumerNode.path);
     if (!sourceFileA) continue;
 
-    let references = referencesByFile.get(fromFile);
-    if (!references) {
-      references = new Map<ts.Symbol, Node[]>();
-      for (const identifier of sourceFileA.getDescendantsOfKind(SyntaxKind.Identifier)) {
+    project.forgetNodesCreatedInBlock(() => {
+      const references = new Map<ts.Symbol, Node[]>();
+      function indexReference(identifier: Node) {
         const parent = identifier.getParent();
         const symbol = parent && Node.isShorthandPropertyAssignment(parent) && identifier === parent.getNameNode()
           ? checker.getShorthandAssignmentValueSymbol(parent.compilerNode)
           : parent && Node.isExportSpecifier(parent)
             ? identifier === parent.getNameNode() ? checker.getExportSpecifierLocalTargetSymbol(parent.compilerNode) : undefined
             : identifier.getSymbol()?.compilerSymbol;
-        if (!symbol) continue;
+        if (!symbol) return;
         const group = references.get(symbol) ?? [];
         group.push(identifier);
         references.set(symbol, group);
       }
-      referencesByFile.set(fromFile, references);
-    }
+
+      // Walk the AST without populating the compiler's token cache for the whole file.
+      sourceFileA.forEachDescendant(descendant => {
+        const compilerNode = descendant.compilerNode;
+        if ('jsDoc' in compilerNode && compilerNode.jsDoc) {
+          for (const doc of descendant.getChildrenOfKind(SyntaxKind.JSDoc)) {
+            for (const identifier of doc.getDescendantsOfKind(SyntaxKind.Identifier)) indexReference(identifier);
+          }
+        }
+        if (Node.isIdentifier(descendant)) indexReference(descendant);
+      });
+      for (const edge of dependencies) traceDependency(edge, consumerNode.path, sourceFileA, references);
+    });
+  }
+
+  function traceDependency({ from: fromFile, to: toFile }: GraphEdge, consumerPath: string, sourceFileA: SourceFile,
+    references: ReadonlyMap<ts.Symbol, Node[]>) {
 
     // 1. Process Import Declarations
     for (const importDecl of sourceFileA.getImportDeclarations()) {
@@ -194,9 +211,9 @@ export function traceSymbolUsages(
 
       const resolvedPath = resolveImportTarget({
         rootDir,
-        fromFilePath: consumerNode.path,
+        fromFilePath: consumerPath,
         specifier,
-        tsConfigInfo: fileConfigs?.get(path.resolve(consumerNode.path)),
+        tsConfigInfo: fileConfigs?.get(path.resolve(consumerPath)),
         projectFilesSet
       });
 
@@ -350,9 +367,9 @@ export function traceSymbolUsages(
 
       const resolvedPath = resolveImportTarget({
         rootDir,
-        fromFilePath: consumerNode.path,
+        fromFilePath: consumerPath,
         specifier,
-        tsConfigInfo: fileConfigs?.get(path.resolve(consumerNode.path)),
+        tsConfigInfo: fileConfigs?.get(path.resolve(consumerPath)),
         projectFilesSet
       });
 
