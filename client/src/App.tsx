@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import type { Core } from 'cytoscape';
 import { filterFileList, walkDirectoryHandle } from './folderScanner';
@@ -399,54 +399,47 @@ export default function App() {
   }
 
   // Global keyboard shortcuts
-  useEffect(() => {
-    function handleKeyDown(event: KeyboardEvent) {
-      const target = event.target as HTMLElement | null;
-      const isInput =
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable);
+  const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    const target = event.target as HTMLElement | null;
+    const isInput = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' ||
+      target.tagName === 'SELECT' || target.isContentEditable);
 
-      if (event.key === 'Escape') {
-        if (isExportOpen) {
-          setIsExportOpen(false);
-          return;
-        }
-        if (inspection) {
-          selectRef.current(null);
-          return;
-        }
-        if (query) {
-          setQuery('');
-          return;
-        }
-        if (isInput) {
-          target.blur();
-        }
+    if (event.key === 'Escape') {
+      if (isExportOpen) {
+        setIsExportOpen(false);
         return;
       }
-
-      if (isInput) return;
-
-      if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
-        event.preventDefault();
-        const searchInput = document.getElementById('node-search-input');
-        searchInput?.focus();
+      if (inspection) {
+        selectRef.current(null);
         return;
       }
-
-      if ((event.key === 'f' || event.key === 'F') && !event.ctrlKey && !event.metaKey && !event.altKey) {
-        event.preventDefault();
-        fitGraph();
+      if (query) {
+        setQuery('');
         return;
       }
+      if (isInput) target.blur();
+      return;
     }
 
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isExportOpen, query, inspection]);
+    if (isInput) return;
+
+    if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      document.getElementById('node-search-input')?.focus();
+      return;
+    }
+
+    if ((event.key === 'f' || event.key === 'F') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      fitGraph();
+    }
+  });
+
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => handleKeyDown(event);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, []);
 
   async function runAnalysis(request: AnalysisRequest) {
     if (activeRequest.current || pickingFolder.current) return;
