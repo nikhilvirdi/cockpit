@@ -34,7 +34,7 @@ Leave the backend running. Start the frontend from another terminal in the same 
 npm run dev:client
 ```
 
-Open the **Local** URL Vite prints, normally `http://localhost:5173/`. Vite selects another port if its default is busy. Keep both terminals open. Choose **Local folder** to analyze your project or the [included TypeScript sample](core/test/fixtures/analysis-project). Choose **Examples** to open a saved analysis. Docker is optional for this quick start.
+Open the **Local** URL Vite prints, normally `http://localhost:5173/`. Vite selects another port if its default is busy. Keep both terminals open. Choose **Local folder**, then **Select folder** and open your project or the [included TypeScript sample](core/test/fixtures/analysis-project). When analysis finishes, choose **Files** to see the individual dependencies or expand a directory in **Overview**. Choose **Examples** to open a saved analysis. Docker is optional for this quick start.
 
 ## Quick start with Docker
 
