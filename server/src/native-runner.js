@@ -2,14 +2,15 @@ const { spawn, execFile } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { NativeRuntimeError, validateImage, requireLocalImage, createNativeReadiness } = require('./docker-runtime');
+const { NativeRuntimeError, validateImage, requireLocalImage, createNativeReadiness, dockerCommand } = require('./docker-runtime');
 const { positiveLimit } = require('./ingestion');
 const { EXCLUDED_DIRECTORIES, isAnalysisInput, nativeResultByteLimit } = require('@cockpit/core');
 
-const maxResultBytes = Number(process.env.MAX_RESULT_BYTES) || (64 * 1024 * 1024);
+const maxResultBytes = positiveLimit('MAX_RESULT_BYTES', 64 * 1024 * 1024);
 const maxStderr = 128 * 1024;
-const maxSnapshotBytes = Number(process.env.MAX_SNAPSHOT_BYTES) || (500 * 1024 * 1024);
-const maxSnapshotEntries = Number(process.env.MAX_SNAPSHOT_ENTRIES) || 200000;
+const maxSnapshotBytes = positiveLimit('MAX_SNAPSHOT_BYTES', 500 * 1024 * 1024);
+const maxSnapshotEntries = positiveLimit('MAX_SNAPSHOT_ENTRIES', 200000);
+const expiryLabel = 'io.cockpit.analyzer.expires-at';
 const analyzerConcurrency = () => positiveLimit('ANALYZER_CONCURRENCY', 2, 2);
 let running = 0;
 const waiters = [];
@@ -74,6 +75,17 @@ function containerOom(name, started) {
   });
 }
 
+async function removeExpiredAnalyzers(command = dockerCommand, now = Date.now()) {
+  const rows = await command(['ps', '-a', '--filter', `label=${expiryLabel}`, '--format', `{{.ID}} {{.Label "${expiryLabel}"}}`]);
+  const expired = rows.trim().split(/\r?\n/).flatMap(row => {
+    const [id, expiry] = row.trim().split(/\s+/);
+    return /^[a-f0-9]{12,64}$/.test(id) && /^\d{13}$/.test(expiry) && Number(expiry) < now ? [id] : [];
+  });
+  for (const id of expired) {
+    await command(['rm', '-f', id], { timeout: 6000 }).catch(() => {});
+  }
+}
+
 function runAnalyzerContainer(image, args, { mount, signal, timeout, maxOutput = maxResultBytes, checkpoints } = {}) {
   validateImage(image);
   signal?.throwIfAborted();
@@ -81,11 +93,13 @@ function runAnalyzerContainer(image, args, { mount, signal, timeout, maxOutput =
   const environment = mount ? budgetEnvironment(checkpoints) : [];
   const name = 'cockpit-native-' + randomUUID();
   const started = Math.floor(Date.now() / 1000);
+  const deadline = timeout ?? limits.timeout;
+  const expiry = Date.now() + deadline + 30_000;
   // Workspace analysis reserves its slot before copying source. Readiness has no source to copy.
   const release = mount ? undefined : reserveAnalyzerSlot();
   return new Promise((resolve, reject) => {
     const child = spawn('docker', [
-      'run', '--rm', '--pull=never', '--name', name,
+      'run', '--rm', '--pull=never', '--name', name, '--label', `${expiryLabel}=${expiry}`,
       '--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
       '--log-driver=none', '--memory', limits.memory, '--memory-swap', limits.memory,
       '--pids-limit', limits.pids, '--cpus', limits.cpus,
@@ -115,7 +129,7 @@ function runAnalyzerContainer(image, args, { mount, signal, timeout, maxOutput =
     const abort = () => stop(signal.reason ?? new Error('Native analysis was canceled.'));
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) abort();
-    const timer = setTimeout(() => stop(new NativeRuntimeError('analyzer_timeout', 'The isolated analyzer timed out.')), timeout ?? limits.timeout);
+    const timer = setTimeout(() => stop(new NativeRuntimeError('analyzer_timeout', 'The isolated analyzer timed out.')), deadline);
     child.stdout.on('data', chunk => {
       if (failure) return;
       const available = outputLimit - size;
@@ -271,5 +285,5 @@ function nativeProvider(outputDir) {
   };
 }
 
-module.exports = { nativeProvider, runAnalyzerContainer };
+module.exports = { nativeProvider, runAnalyzerContainer, removeExpiredAnalyzers };
 

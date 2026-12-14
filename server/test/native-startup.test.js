@@ -103,7 +103,7 @@ async function withBackend(entry, env, run) {
       const timer = setTimeout(() => reject(new Error('The backend did not start.')), 10000);
       child.stdout.on('data', chunk => {
         output += chunk;
-        const match = output.match(/listening on http:\/\/localhost:(\d+)/);
+        const match = output.match(/listening on http:\/\/127\.0\.0\.1:(\d+)/);
         if (match) { clearTimeout(timer); resolve(match[1]); }
       });
       child.stderr.on('data', chunk => { stderr += chunk; });

@@ -9,8 +9,22 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const AdmZip = require('adm-zip');
-const { nativeProvider, runAnalyzerContainer } = require('../src/native-runner');
+const { nativeProvider, runAnalyzerContainer, removeExpiredAnalyzers } = require('../src/native-runner');
 const { analyzeJavaScript } = require('../src/javascript-analysis');
+
+test('container cleanup removes only labeled analyzers past their expiry', async () => {
+  const calls = [];
+  const now = 1800000000000;
+  const command = async args => {
+    calls.push(args);
+    if (args[0] === 'ps') {
+      return `aaaaaaaaaaaa ${now - 1}\nbbbbbbbbbbbb ${now + 1}\ncccccccccccc malformed\ndddddddddddd\n`;
+    }
+  };
+  await removeExpiredAnalyzers(command, now);
+  assert.equal(calls[0][3], 'label=io.cockpit.analyzer.expires-at');
+  assert.deepEqual(calls.slice(1), [['rm', '-f', 'aaaaaaaaaaaa']]);
+});
 
 test('native coverage distinguishes unresolved symbols from verified source', {
   skip: !process.env.COCKPIT_TEST_ANALYZER_IMAGE

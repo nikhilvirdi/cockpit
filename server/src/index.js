@@ -1,6 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const os = require('os');
+const http = require('node:http');
 const { once } = require('node:events');
 const fs = require('node:fs/promises');
 const path = require('path');
@@ -8,35 +9,36 @@ const { createGzip } = require('node:zlib');
 const { Readable, pipeline } = require('node:stream');
 const multer = require('multer');
 const { analysisStream, analyzeWorkspace, compactGraphJson, exclusionReport } = require('@cockpit/core');
-const { nativeProvider } = require('./native-runner');
+const { nativeProvider, removeExpiredAnalyzers } = require('./native-runner');
 const { analyzeJavaScript } = require('./javascript-analysis');
 const { checkNativeReadiness } = require('./native-health');
 const { createNativeReadiness } = require('./docker-runtime');
 const { cloneRepository } = require('./repository');
 const { extractZip } = require('./archive');
-const { IngestionError, ingestionLimits } = require('./ingestion');
+const { IngestionError, ingestionLimits, positiveLimit } = require('./ingestion');
 const { retainSourceExcerpts } = require('./source-excerpts');
 
 const app = express();
-const PORT = process.env.PORT || 4000;
-const nativeReadiness = createNativeReadiness(checkNativeReadiness);
+const shutdownController = new AbortController();
+const nativeReadiness = createNativeReadiness(reference => checkNativeReadiness(reference, undefined, undefined, shutdownController.signal));
+const analyses = new Set();
 
-app.use(cors());
-app.use(express.json());
+app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' });
+  next();
+});
+const allowedOrigin = process.env.CORS_ORIGIN;
+if (allowedOrigin) {
+  const origin = new URL(allowedOrigin);
+  if (!['http:', 'https:'].includes(origin.protocol) || origin.origin !== allowedOrigin) {
+    throw new Error('CORS_ORIGIN must be a single HTTP or HTTPS origin.');
+  }
+  app.use(cors({ origin: allowedOrigin }));
+}
 
 const limits = ingestionLimits();
-
-const upload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, os.tmpdir()),
-    filename: (_req, _file, cb) => cb(null, `cockpit-bundle-${Date.now()}-${Math.random().toString(36).slice(2)}.zip`)
-  }),
-  limits: {
-    fileSize: limits.maxBytes + 1,
-    files: 1,
-    fields: 0
-  }
-});
+const jsonBody = express.json({ limit: '100kb', inflate: false });
 
 // GitHub URL validation regex
 // Accepts: https://github.com/owner/repo or https://github.com/owner/repo.git
@@ -67,9 +69,6 @@ function validateGitHubUrl(rawUrl) {
 
   return { valid: true, cleanUrl: `https://github.com/${owner}/${repo}.git` };
 }
-
-const receiveBundle = upload.single('bundle');
-let active = 0;
 
 function analysisJson(req, res, graph) {
   const json = JSON.stringify(graph);
@@ -112,14 +111,18 @@ async function removeWorkspace(directory) {
 // Bound acquisition and analysis together, including cleanup after client cancellation.
 function ingest(prefix, acquire) {
   return async (req, res) => {
-    if (active >= 2) return res.status(503).json({ error: 'Analysis capacity is busy. Retry after another analysis finishes.' });
-    active++;
+    if (analyses.size >= 2 || shutdownController.signal.aborted) {
+      return res.set('Retry-After', '5').status(503).json({ error: 'Analysis capacity is busy. Retry after another analysis finishes.' });
+    }
     const controller = new AbortController();
     const cancel = () => controller.abort();
+    const timeout = new IngestionError(504, 'Analysis exceeded the time limit.');
+    const deadline = setTimeout(() => controller.abort(timeout), positiveLimit('ANALYSIS_TIMEOUT_MS', 300_000, 2 ** 31 - 1));
+    analyses.add(controller);
     res.once('close', cancel);
-    const events = analysisEvents(req, res);
-    let target, analysisDir, graph, failure;
+    let events, target, analysisDir, graph, failure;
     try {
+      events = analysisEvents(req, res);
       events?.stage('acquire');
       const workspace = async () => (target = await fs.mkdtemp(path.join(os.tmpdir(), prefix)));
       const exclusions = exclusionReport();
@@ -139,20 +142,24 @@ function ingest(prefix, acquire) {
       graph.source = source;
       graph.sourceExcerpts = await retainSourceExcerpts(target, graph, controller.signal);
     } catch (error) {
-      if (controller.signal.aborted || res.destroyed) return;
-      if (error instanceof IngestionError) failure = error;
+      if (res.destroyed) return;
+      if (controller.signal.aborted) {
+        if (controller.signal.reason !== timeout) return;
+        failure = timeout;
+      } else if (error instanceof IngestionError) failure = error;
       else if (error.name === 'TimeoutError') failure = new IngestionError(408, 'Clone timed out. The repository took too long to download.');
       else {
         console.error('Analysis pipeline failed.', error.code ?? error.name);
         failure = new IngestionError(500, 'Analysis pipeline failed on the provided codebase.');
       }
     } finally {
+      clearTimeout(deadline);
       await removeWorkspace(target);
       await removeWorkspace(analysisDir);
       res.off('close', cancel);
-      active--;
+      analyses.delete(controller);
     }
-    if (controller.signal.aborted || res.destroyed) return;
+    if (res.destroyed || shutdownController.signal.aborted) return;
     if (events) {
       if (failure) return events.end(JSON.stringify({ error: failure.message, status: failure.status }));
       const json = JSON.stringify(graph);
@@ -176,7 +183,7 @@ app.get('/api/health/native', async (_req, res) => {
   return res.status(503).json(result);
 });
 
-app.post('/api/analyze', ingest('cockpit-repo-', async (req, _res, signal, workspace, onExcluded) => {
+app.post('/api/analyze', jsonBody, ingest('cockpit-repo-', async (req, _res, signal, workspace, onExcluded) => {
   const validation = validateGitHubUrl(req.body?.repoUrl);
   if (!validation.valid) throw new IngestionError(400, validation.error);
   const commit = await cloneRepository(validation.cleanUrl, await workspace(), { ...limits, signal, onExcluded });
@@ -184,39 +191,75 @@ app.post('/api/analyze', ingest('cockpit-repo-', async (req, _res, signal, works
 }));
 
 app.post('/api/analyze-upload', ingest('cockpit-upload-', async (req, res, signal, workspace) => {
-  let uploadZipPath;
+  const maxRequestBytes = Math.min(Number.MAX_SAFE_INTEGER, limits.maxBytes + 64 * 1024);
+  if (Number(req.get('content-length')) > maxRequestBytes) {
+    throw new IngestionError(413, 'Uploaded request exceeds the maximum size limit.');
+  }
+
+  const uploadDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-bundle-'));
   try {
+    signal.throwIfAborted();
+    const receiveBundle = multer({
+      storage: multer.diskStorage({ destination: (_req, _file, callback) => callback(null, uploadDir) }),
+      limits: { fileSize: limits.maxBytes, files: 1, fields: 0, parts: 1 },
+    }).single('bundle');
+    const cancelUpload = () => req.destroy();
     await new Promise((resolve, reject) => {
+      signal.addEventListener('abort', cancelUpload, { once: true });
       receiveBundle(req, res, error => {
+        signal.removeEventListener('abort', cancelUpload);
         if (!error) resolve();
         else if (error.code === 'LIMIT_FILE_SIZE') reject(new IngestionError(413, 'Uploaded zip exceeds the maximum size limit.'));
         else reject(new IngestionError(400, 'Could not read the uploaded zip bundle.'));
       });
     });
-    uploadZipPath = req.file?.path;
+    const uploadZipPath = req.file?.path;
     signal.throwIfAborted();
     if (!uploadZipPath) throw new IngestionError(400, 'No zip file provided in request. Expected field "bundle".');
 
     await extractZip(uploadZipPath, await workspace(), { ...limits, signal });
     return { kind: 'upload' };
   } finally {
-    if (uploadZipPath) {
-      await fs.unlink(uploadZipPath).catch(() => {});
-    }
+    await removeWorkspace(uploadDir);
   }
 }));
 
-app.use((error, _req, res, next) => {
-  if (res.headersSent) return next(error);
+app.use((error, _req, res, _next) => {
+  if (res.headersSent) return res.destroy();
   if (error.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON request body.' });
   if (error.type === 'entity.too.large') return res.status(413).json({ error: 'Request body exceeds the maximum size.' });
+  if (error.type === 'encoding.unsupported') return res.status(415).json({ error: 'Compressed JSON requests are unsupported.' });
   return res.status(500).json({ error: 'Could not handle the request.' });
 });
 
 async function startBackend() {
-  const server = app.listen(PORT);
+  const port = Number(process.env.PORT || 4000);
+  const host = process.env.HOST || '127.0.0.1';
+  const server = http.createServer({
+    headersTimeout: 15_000,
+    requestTimeout: positiveLimit('REQUEST_TIMEOUT_MS', 60_000, 2 ** 31 - 1),
+    connectionsCheckingInterval: 1000,
+  }, app);
+  server.listen(port, host);
   await once(server, 'listening');
-  console.log(`Cockpit backend listening on http://localhost:${server.address().port}.`);
+  const address = server.address();
+  const displayHost = address.family === 'IPv6' ? `[${address.address}]` : address.address;
+  console.log(`Cockpit backend listening on http://${displayHost}:${address.port}.`);
+  void removeExpiredAnalyzers().catch(error => {
+    if (process.env.COCKPIT_ANALYZER_IMAGE) console.error('Could not check for expired analyzer containers.', error.code ?? error.name);
+  });
+  function stop() {
+    shutdownController.abort();
+    for (const controller of analyses) controller.abort();
+    server.close();
+    server.closeAllConnections();
+  }
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+  server.once('close', () => {
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
+  });
   return server;
 }
 

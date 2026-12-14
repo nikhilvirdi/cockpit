@@ -56,11 +56,13 @@ async function runTests() {
       await response.json();
     }
     // 1. Health check
-    const healthRes = await fetch(`${baseUrl}/api/health`);
+    const healthRes = await fetch(`${baseUrl}/api/health`, { headers: { Origin: 'https://example.test' } });
     assert.strictEqual(healthRes.status, 200, 'Health check should return 200');
+    assert.equal(healthRes.headers.get('access-control-allow-origin'), null);
+    assert.equal(healthRes.headers.get('x-powered-by'), null);
+    assert.equal(healthRes.headers.get('x-content-type-options'), 'nosniff');
     const healthJson = await healthRes.json();
     assert.strictEqual(healthJson.status, 'ok');
-    console.log('✓ Health check passed');
     const nativeHealth = await fetch(`${baseUrl}/api/health/native`);
     assert.strictEqual(nativeHealth.status, 503);
     assert.strictEqual((await nativeHealth.json()).code, 'image_not_configured');
@@ -72,7 +74,6 @@ async function runTests() {
       body: JSON.stringify({})
     });
     assert.strictEqual(emptyRes.status, 400, 'Empty body should return 400');
-    console.log('✓ Rejection of empty body passed (400)');
 
     // 3. Reject malformed / command injection URL
     const malformedRes = await fetch(`${baseUrl}/api/analyze`, {
@@ -86,7 +87,6 @@ async function runTests() {
     });
     assert.strictEqual(malformedJson.status, 400);
     assert.deepStrictEqual(await malformedJson.json(), { error: 'Invalid JSON request body.' });
-    console.log('✓ Rejection of malformed URL passed (400)');
 
     // 4. Non-existent GitHub repository (422)
     const notFoundRes = await fetch(`${baseUrl}/api/analyze`, {
@@ -95,7 +95,6 @@ async function runTests() {
       body: JSON.stringify({ repoUrl: 'https://github.com/nonexistent-owner-abc1234/nonexistent-repo-xyz987' })
     });
     assert.strictEqual(notFoundRes.status, 422, 'Non-existent repo should return 422');
-    console.log('✓ Non-existent repo clone failure passed (422)');
 
     // 5. Upload endpoint: reject missing file
     const noFileRes = await fetch(`${baseUrl}/api/analyze-upload`, {
@@ -103,7 +102,6 @@ async function runTests() {
       body: new FormData()
     });
     assert.strictEqual(noFileRes.status, 400, 'Upload without file should return 400');
-    console.log('✓ Upload without file rejected (400)');
 
     // 6. Upload endpoint: reject invalid zip buffer
     const badFormData = new FormData();
@@ -113,7 +111,6 @@ async function runTests() {
       body: badFormData
     });
     assert.strictEqual(badZipRes.status, 400, 'Corrupt zip buffer should return 400');
-    console.log('✓ Corrupt zip buffer rejected (400)');
 
     // 7. Upload endpoint: reject zip-slip path traversal attempt
     const slipZip = new AdmZip();
@@ -127,7 +124,6 @@ async function runTests() {
       body: slipFormData
     });
     assert.strictEqual(slipRes.status, 400, 'Zip-slip attempt should be rejected with 400');
-    console.log('✓ Zip-slip path traversal attempt rejected (400)');
 
     const linkZip = new AdmZip();
     linkZip.addFile('link.ts', Buffer.from('../outside.ts'));
@@ -168,6 +164,7 @@ async function runTests() {
       })]);
       const rejected = await submit(AbortSignal.timeout(5000));
       assert.strictEqual(rejected.status, 503);
+      assert.ok(rejected.headers.has('retry-after'));
       assert.strictEqual((await fetch(`${baseUrl}/api/health`)).status, 200);
     } finally {
       clearTimeout(enteredTimeout);
@@ -183,6 +180,17 @@ async function runTests() {
       }
       assert.ok(item.signal.aborted);
       await assert.rejects(fs.stat(item.target), { code: 'ENOENT' });
+    }
+
+    const analysisTimeout = process.env.ANALYSIS_TIMEOUT_MS;
+    process.env.ANALYSIS_TIMEOUT_MS = '100';
+    try {
+      const timedOut = await submit(AbortSignal.timeout(5000));
+      assert.equal(timedOut.status, 504);
+      assert.deepEqual(await timedOut.json(), { error: 'Analysis exceeded the time limit.' });
+    } finally {
+      if (analysisTimeout === undefined) delete process.env.ANALYSIS_TIMEOUT_MS;
+      else process.env.ANALYSIS_TIMEOUT_MS = analysisTimeout;
     }
 
     const streamController = new AbortController();
@@ -269,7 +277,6 @@ async function runTests() {
     assert.deepStrictEqual(invocation.sites.map(site => site.at.startColumn), [27, 36]);
     assert.ok(invocation.sites.every(site => site.at.file === 'src/index.ts' && site.target.file === 'src/util.ts'));
     assert.ok(invocation.sites.every(site => validData.sourceExcerpts[sourceRangeKey(site.at)] === 'util()'));
-    console.log('✓ Valid zip upload returned the file cycle, symbol references, and both call sites');
 
     const shadowed = new AdmZip();
     shadowed.addFile('target.js', Buffer.from('exports.value = 1;'));
@@ -422,7 +429,6 @@ async function runTests() {
       assert.strictEqual(oversizedRes.status, 413, 'Oversized file should be rejected with 413');
       const oversizedJson = await oversizedRes.json();
       assert.ok(oversizedJson.error.includes('exceeds the maximum size limit'), 'Error message should mention size limit');
-      console.log('✓ File size limit cap rejected cleanly (413)');
       const expandedZip = new AdmZip();
       expandedZip.addFile('first.py', Buffer.alloc(700, 'x'));
       expandedZip.addFile('second.py', Buffer.alloc(700, 'x'));
@@ -441,7 +447,6 @@ async function runTests() {
       delete require.cache[require.resolve('../src/index')];
     }
 
-    console.log('\nAll server unit tests passed successfully! ✓');
   } finally {
     server.close();
   }

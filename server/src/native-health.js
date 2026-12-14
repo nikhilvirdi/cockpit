@@ -7,11 +7,12 @@ const fixtures = [
   ['java', [['Smoke.java', 'java']]], ['c', [['smoke.c', 'c'], ['smoke.cpp', 'cpp']]]
 ];
 
-async function checkNativeReadiness(reference, command, run = runAnalyzerContainer) {
+async function checkNativeReadiness(reference, command, run = runAnalyzerContainer, signal) {
   const image = await requireLocalImage(validateImage(reference), command);
+  signal?.throwIfAborted();
   let output;
   try {
-    output = await run(image.Id, ['self-test'], { timeout: 25000, maxOutput: 64 * 1024 });
+    output = await run(image.Id, ['self-test'], { timeout: 25000, maxOutput: 64 * 1024, signal });
   } catch (error) {
     if (error.code === 'analyzer_execution_failed') throw new NativeRuntimeError('analyzer_self_test_failed',
       'The image failed the native analyzer self-test. Check that the image was built for this Cockpit version and contains all required tools.');
