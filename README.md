@@ -1,46 +1,92 @@
 # Cockpit
 
-An interactive dependency explorer for JavaScript, TypeScript, Python, Go, Java, C, and C++. Analyze a public GitHub repository or local project folder to explore file and package dependencies and function calls with source evidence.
+Cockpit turns source code into interactive dependency graphs with links to the code behind each connection.
+
+[![Checks](https://github.com/nikhilvirdi/cockpit/actions/workflows/checks.yml/badge.svg)](https://github.com/nikhilvirdi/cockpit/actions/workflows/checks.yml)
+
+## Screenshots
+
+![Directory overview with grouped files and dependencies](docs/images/overview.jpg)
+
+[Evidence inspector](docs/images/evidence.jpg) · [Path finder](docs/images/path-finder.jpg) · [Impact view](docs/images/impact.jpg) · [Language coverage](docs/images/coverage.jpg) · [Short walkthrough (GIF)](docs/images/walkthrough.gif)
 
 ## What it does
 
-- **File dependency graph.** Explore imports and other language-specific module dependencies across the whole project.
-- **Function dependency graph.** Start from a file or search for a function, then expand callers and callees across folders.
-- **Dependency inspection.** Inspect symbol references on file dependencies or open a resolved call to see each call site, target declaration, and available overload evidence. Source excerpts use syntax highlighting matched to the current theme.
-- **Third-party imports.** The file inspector identifies external packages using JavaScript and Python dependency declarations, Go module metadata, and trusted Java classpath types. Each entry points to the original import.
-- **Analysis coverage.** The file inspector identifies unresolved imports and includes and shows the build configuration behind resolved dependencies. The coverage panel lists skipped paths.
-- **Focused navigation.** Search across the analyzed repository, switch between files and functions, and follow relationships without reanalyzing the source.
-- **Circular dependencies.** Cycles in the resolved file graph get flagged and highlighted.
-- **Graph export.** Download SVG or PNG for the selected neighborhood or the full file or function graph, including nodes outside the visible canvas.
+- **What depends on this?** Find files and functions that use a target, directly or through other dependencies.
+- **What does this depend on?** Follow imports, includes, package links, and calls across directories.
+- **Why is this connection here?** Open the source location and see whether the analyzer resolved the relationship or inferred it heuristically.
+
+## Quick start for JavaScript and TypeScript
+
+Install [Node.js](https://nodejs.org/) using the version in [.nvmrc](.nvmrc). Install Git if you want Cockpit to fetch public GitHub repositories. Open a terminal in the Cockpit checkout.
+
+```sh
+npm ci
+npm run build
+npm run start:server:production
+```
+
+Leave the backend running. Start the frontend from another terminal in the same checkout.
+
+```sh
+npm run dev:client
+```
+
+Open the **Local** URL Vite prints, normally `http://localhost:5173/`. Keep both terminals open. Choose **Local folder** to analyze your project or the [included TypeScript sample](core/test/fixtures/analysis-project). Choose **Examples** to open a saved analysis. Docker is optional for this quick start.
+
+## Quick start with Docker
+
+Start Docker with a Linux engine. On Windows, use Docker Desktop in Linux-container mode. Build the trusted Cockpit analyzer image from the repository root.
+
+```sh
+npm -w server run prepare:native
+```
+
+Copy the image ID printed on the final line. Set it in the terminal where you start the backend. Replace the quoted placeholder with the whole ID, including `sha256:`.
+
+PowerShell
+
+```powershell
+$env:COCKPIT_ANALYZER_IMAGE = '<image ID>'
+npm run start:server:production
+```
+
+Bash or Zsh
+
+```sh
+export COCKPIT_ANALYZER_IMAGE='<image ID>'
+npm run start:server:production
+```
+
+Stop any previously running Cockpit backend before restarting it with the new setting. Keep the frontend running, or start it with `npm run dev:client`. Native analyzers handle Python, Go, Java, C, and C++.
+
+## How to use it
+
+- **Analyze.** Paste a public GitHub repository URL or select a local folder. For a private repository, use a local checkout.
+- **Overview.** Expand a directory to see finer-grained dependencies. Select a connection to inspect the file edges it represents. **Start here** lists highly connected files, explicit entry points, and cycles.
+- **Evidence.** Choose **Files** or **Functions** to inspect individual relationships. GitHub evidence can open the analyzed revision. Local evidence uses repository-relative locations.
+- **Path finder.** Choose **Find path**, then search for and select a **From** file and a **To** file. In p-limit, try `index.test-d.ts` to `index.js` with **Include heuristic edges** enabled. In Functions view, select callables.
+- **Impact.** Select a file or callable and open **Impact** to see its direct or transitive dependents.
+- **Snapshots and examples.** Export **Snapshot JSON** to reopen the analysis offline. Use **Import snapshot** or pick a precomputed result under **Examples**. Screenshots and graph exports are separate from saved analyses. [Snapshot format](docs/SNAPSHOTS.md) · [Gallery examples](docs/EXAMPLES.md)
 
 ## How it works
 
-Cockpit uses the TypeScript compiler for JavaScript and TypeScript. Python, Go, Java, C, and C++ use direct language analyzers in an isolated Linux container. Cytoscape.js renders both graph views, with ELK arranging them in a browser worker.
+```mermaid
+flowchart LR
+    input["Public GitHub repository or local folder"] --> server["Express acquisition and validation"]
+    server --> core["Core source discovery"]
+    core --> js["JavaScript and TypeScript worker"]
+    core --> native["Offline Linux analyzer containers"]
+    js --> normalized["Normalized graph, evidence and coverage"]
+    native --> normalized
+    normalized --> client["React and Cytoscape"]
+    snapshot["Saved snapshot or gallery example"] --> client
+    client --> layout["ELK layout worker"]
+```
 
-## Technology stack
+Core owns graph construction and queries. The server acquires source and runs the analyzers. The browser renders the result and performs queries locally. [Architecture](ARCHITECTURE.md) · [Design decisions](docs/DECISIONS.md)
 
-| Layer | Technologies |
-|---|---|
-| Frontend | React, TypeScript, Vite |
-| Graph visualization | Cytoscape.js, ELK |
-| Backend | Node.js, Express |
-| Repository and folder input | Git, JSZip, Multer, yauzl |
-| Code analysis | ts-morph, TypeScript compiler, Python ast and Jedi, go/packages and go/types, JavaParser Symbol Solver, Clang LibTooling |
-| Monorepo | npm workspaces |
-
-## Language support
-
-| Language | Toolchain | Verified analysis |
-|---|---|---|
-| JavaScript and TypeScript | ts-morph 25.0.1 and TypeScript 5.7 | Local ESM and CommonJS dependencies, callable relationships and overload evidence |
-| Python | CPython 3.13, Jedi 0.19.2 | Relative and absolute imports, local functions, aliases, recursion, and conservative constructor resolution |
-| Go | Go 1.27.4, x/tools 0.52.0 | Package imports, nested module replacements, direct functions and concrete methods |
-| Java | JDK 21, JavaParser and JavaSymbolSolver 3.27.1 | Imports and references, overloads, constructors, static and final methods |
-| C and C++ | Clang LibTooling 19.1.7 | Compiler-resolved includes, direct calls, namespaces, templates and constructors |
-
-### Analysis fidelity
-
-Experimental analysis is sensitive to project setup. C/C++ results depend on a matching compilation database and workspace-local headers, and Java results depend on available source roots and classpath types.
+## Supported languages
 
 <!-- cockpit-language-tiers -->
 | Language | Tier |
@@ -54,91 +100,58 @@ Experimental analysis is sensitive to project setup. C/C++ results depend on a m
 | C++ | Experimental |
 <!-- /cockpit-language-tiers -->
 
-The tiers describe each analysis path. Coverage in the app describes the result for the selected workspace.
+Stable identifies the established analysis paths. Experimental identifies paths that are more sensitive to build metadata, classpaths, and compiler configuration. Use the coverage panel to check which files were verified in a particular analysis.
 
-Use Node.js 24 (see [.nvmrc](.nvmrc)) and install Git for public repository ingestion. Run `npm ci` at the repository root.
+## Verification
 
-### Start the development backend
+**Resolved-only headline.** Cockpit matched 2,964 of 3,396 Madge pairs (87.3%) in the pinned NestJS comparison. A separate 432 heuristic pairs matched through root path aliases. Madge read the same aliases, so those matches do not independently verify the heuristic targets.
 
-JS/TS analysis needs Node.js and Git for GitHub inputs. The development backend starts without Docker on Windows, macOS, and Linux.
+| Repository | Reference | Resolved pairs shared | Heuristic pairs shared |
+|---|---|---:|---:|
+| p-limit | Madge | 1 of 3 | 2 |
+| ufo | Madge | 17 of 17 | 0 |
+| chi | `go list -deps` | 1 of 1 | 0 |
 
-```sh
-npm run start:server
-```
+Madge compares file dependencies between selected source files. The Go comparison deduplicates file relationships into local package pairs. These checks do not measure call-edge accuracy.
 
-Run `npm run dev:client` in a second terminal.
+The [pinned repository corpus](server/test/corpus.json) checks file and edge counts, coverage, and applicable reference comparisons. Prepare the native image, leave `COCKPIT_ANALYZER_IMAGE` set in the shell, and run `npm -w server run test:corpus`. To repeat the NestJS comparison, check out `f4ec6fd9ff3881a2d8cc724b1c99de6be27048d3` in a separate directory and pass its absolute path to `node server/scripts/check-corpus.js --nestjs <checkout>`.
 
-Analysis opens the directory overview. Click a folder to expand or collapse it. Click a weighted link to inspect its underlying file dependencies. The Start here panel links to the files with the most dependents, explicit entry points, and the largest dependency cycle. [Entry-point rules](ARCHITECTURE.md#start-here)
+## Performance and memory
 
-Use **Snapshot JSON** in the export menu to save an analysis and **Import snapshot** to reopen it. **Examples** opens precomputed snapshots from the frontend. [Snapshot format](docs/SNAPSHOTS.md), [Example gallery](docs/EXAMPLES.md), [Third-party notices](THIRD_PARTY_NOTICES.md)
+In Windows measurements, the pinned NestJS workspace took about 48 to 50 seconds for the analysis pipeline before browser layout. A separate profile put peak Node memory near 1.2 GiB and warm Chromium JavaScript heap near 235 MiB. Allow additional memory for the operating system, the browser process, and any running native analyzers. The default native configuration permits two concurrent containers at 1 GiB each. Small fixture results are not a sizing guide for a large monorepo.
 
-For native analysis, start Docker with a Linux engine and run `npm -w @cockpit/server run prepare:native` to build or reuse the trusted development image. Set `COCKPIT_ANALYZER_IMAGE` to the printed `sha256:` ID in the backend environment and start the backend. On Windows, use Docker Desktop in Linux-container mode.
+Start with **Overview** on large results. It groups directories before drawing the graph, and search and queries continue to use the full analysis when the canvas reaches its limits.
 
-### Start the production backend
+## Limitations
 
-Run `npm run build` and start the service with `npm run start:server:production`. For native analysis, provision a trusted Cockpit analyzer image in the service's Docker engine and set `COCKPIT_ANALYZER_IMAGE` to the local `sha256:…` image ID or a locally available `name@sha256:…` digest. Image provisioning is an operator responsibility.
+- Large Python and Java projects can exhaust analysis budgets. The SQLAlchemy and Guava measurements recovered structure while leaving much of semantic analysis unfinished. The coverage panel shows the gaps.
+- Go runs offline. Vendor dependencies into the local module or workspace before analysis when it needs third-party modules.
+- C and C++ need a matching `compile_commands.json` for stronger include and call evidence. Without it, fallback settings can leave translation units unverified.
+- A heuristic edge is an inferred relationship. Unresolved sites do not become graph edges. Inspect the evidence and coverage before drawing conclusions.
+- Stored excerpts are capped at 480 UTF-16 code units per range and 512 KiB per result. The source location can still be available after the excerpt budget is exhausted. Snapshot input has a 32 MiB limit.
+- Analysis time and memory vary with workspace shape, the toolchain, and host load. Large monorepos can take much longer than small examples.
 
-`npm run build` builds core and the web client. Serve `client/dist` and route `/api` on the same origin to the backend. The backend listens on `127.0.0.1:4000` by default. Set `HOST` and `PORT` to change the listener, and set `CORS_ORIGIN` only for a separate trusted frontend. The HTTP request intake deadline is 60 seconds and the analysis pipeline deadline is five minutes. Analysis accepts two concurrent requests. The defaults are 5,000 entries (`MAX_FILE_COUNT`) and 50 MiB (`MAX_UPLOAD_SIZE`, in bytes). The byte limit applies to both the uploaded ZIP and its expanded contents, and to the Git tree before checkout. ZIP extraction streams one entry at a time and accepts paths up to 64 components deep. Git acquisition defaults to 60 seconds (`GIT_CLONE_TIMEOUT_MS`, in milliseconds) and caps the downloaded pack at twice the configured byte limit.
+## Security model
 
-`npm test` runs the core, server, and client unit suites. Build the app and install Chromium with `npx playwright install chromium` before running `npm run test:browser`. Set `COCKPIT_LIVE_GITHUB=1` for the live GitHub browser test. A pinned, ready analyzer image enables the live native checks through `COCKPIT_TEST_ANALYZER_IMAGE` for server tests and `COCKPIT_ANALYZER_IMAGE` for browser tests.
+The backend listens on loopback by default. Cockpit validates repository URLs and archives and treats source as data. Native tools run in unprivileged Linux containers with no network, a read-only source mount, and resource limits. JavaScript and TypeScript use a worker with the backend's host privileges. Saved snapshots can contain source excerpts. [Security and reporting](SECURITY.md)
 
-`GET /api/health` checks HTTP liveness. The optional `GET /api/health/native` runs a bounded smoke test for Python, Go, Java, C, and C++ and reports `200` or a `503` diagnostic. Its results are cached. Analysis requests only check the Docker engine and local image when they need a native tool. Concurrent checks share the result. Successful checks are reused for 60 seconds and failed checks for 5 seconds.
+## Development
 
-Both ingestion routes discover languages before starting their tools. Native runtime failures include a specific cause in each affected language's coverage, while Cockpit preserves available JS/TS and other analyzer results. Native analysis runs offline in a read-only source snapshot with bounded scratch space, output, process count, CPU, memory, and execution time.
-
-Language coverage shows discovered, excluded, verified and skipped file counts. The verification denominator excludes deliberately excluded files. Verification requires a completed symbol pass without a known file-level resolution failure. Unresolved dynamic dispatch stays in its own call diagnostics. A language fails if its analyzer fails or verifies no files. It is partial below 95 percent verified or with any non-excluded skips. The browser flags failures and languages with at least 20 eligible files and no edges. Unverified files may still contribute individually supported relationships.
-
-- Python uses project source and the trusted image's interpreter. It reads declarative source roots from setuptools, Poetry, and Pyright settings in `pyproject.toml`, `setup.cfg`, or `pyrightconfig.json`. Dynamic attributes and uncertain dispatch stay unresolved.
-- Go loads workspace member modules together and respects checked-in module files and local replacements. Run `go mod vendor` before selecting a local module folder, or `go work vendor` at a workspace root, to supply third-party dependencies to offline analysis. Vendored files count toward the same 5,000-entry and 50 MiB ingestion limits. Build tags, generated sources, platform differences, disabled CGO and type errors can still limit coverage. The coverage panel reports concrete targets among inspected call sites and also keeps the verified file count.
-- Java indexes package-qualified declarations across the repository. It reads Maven source and test directories and literal Gradle `sourceSets.main.java` and `sourceSets.test.java` directory settings. It resolves against project source, JDK types and trusted JARs supplied in `/opt/cockpit/classpath` in a derived image. Maven and Gradle builds and dependency downloads are outside the analysis.
-- Clang reads compilation databases below the project root, including nested build folders such as `build/debug/`. It supports language and standard options, macros, and workspace-local include paths. Use portable relative paths or paths rooted at `/workspace`. For a database in a build subdirectory, Cockpit can also relocate Unix paths when the recorded working directory ends in that subdirectory. Without matching metadata, Cockpit uses Clang defaults and reports partial coverage. Conflicting targets at the same call site are reported as ambiguous.
-
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the result protocol and trust boundary.
-
-## Security
-
-GitHub acquisition accepts public `https://github.com/owner/repo` URLs. It isolates Git configuration and disables redirects, hooks, filesystem monitors, submodule recursion, Git LFS filters, and credential prompts. Only HTTPS transport is enabled. Checkout and analysis do not run project builds or scripts. URL tests cover rejected hosts, schemes, userinfo, and paths.
-
-Analyzer containers have no network, use a read-only root and source mount, and run as an unprivileged user. Set `ANALYZER_MEMORY_MIB` (default `1024`, with no additional swap), `ANALYZER_CPUS` (default `2`), `ANALYZER_PIDS_LIMIT` (default `128`), and `ANALYZER_TIMEOUT_MS` (default `45000`) in the server environment. Exceeding a container deadline triggers forced removal. The native health check uses a shorter deadline. See [Security](SECURITY.md) for the trust model and reporting.
-
-Native analyzers share `ANALYZER_CONCURRENCY` slots across both analysis requests. The default is two, and operators can lower it to one. With default memory limits, concurrent analyzer containers can use up to 2 GiB combined. `COCKPIT_SEMANTIC_MIN_MS` and `COCKPIT_SEMANTIC_MAX_MS` bound the source-count-scaled budgets. The defaults are 16 seconds minimum and 30 seconds maximum for Python and Java, or 34 seconds maximum for Go and Clang. `COCKPIT_SEMANTIC_FILE_MS` caps an individual Python or Java semantic pass, with a default of four seconds. The enclosing container deadline still applies. The coverage panel reports retained structure separately from semantic analysis and gives the stop reason when available.
-
-## Public repository corpus
-
-Set `COCKPIT_ANALYZER_IMAGE` to a pinned image for this checkout, run `npm -w core run build`, then run `npm -w @cockpit/server run test:corpus`. The check fetches the exact commits below, reports the graph and reference counts, and fails if an expected result drifts. File counts exclude package nodes. Dependency and call counts count distinct graph edges, including call edges with multiple sites. `-- --inspect` prints results without checking expectations.
-
-| Repository | Pinned commit | Expected files / dependencies / calls | Reference agreement |
-|---|---|---|---|
-| sindresorhus/p-limit | `a8a6fbec4e0e866d6d779b10889bb4f5567e70eb` | 5 / 4 / 34 | Madge 3 shared of 4 Cockpit and 3 reference edges |
-| unjs/ufo | `f06c800d0c59f2a4a1b9ba65eb6cb61a84419be6` | 7 / 17 / 99 | Madge 17 shared of 17 on both sides |
-| go-chi/chi | `7a71d40988a63728d8a700c0667325ed29fd3933` | 91 / 6 / 127 | `go list -deps` 1 shared project package pair of 1 on both sides |
-| pallets/itsdangerous | `672971d66a2ef9f85151e53283113f33d642dabd` | 15 / 37 / 38 | Count regression only |
-| stleary/JSON-java | `66163bfe4b14afbef54b4cc0512c7693b384aca1` | 86 / 235 / 1724 | Count regression only |
-| benhoyt/inih | `523093ea012a3591550a676f9d811557a1243ee0` | 14 / 13 / 22 | Count regression only |
-
-Madge 8.0.0 compares edges between Cockpit's analyzed JS/TS files. In p-limit it resolves `index.test-d.ts`'s `./index.js` import to the declaration file `index.d.ts`. Cockpit tracks the implementation file `index.js` in its source graph, which accounts for the extra edge. The Go comparison deduplicates file-to-package edges into package pairs and compares workspace packages only. `go/packages` and `go list` share Go tooling. These comparisons do not validate call edges or claims of exhaustive coverage.
-
-
-TypeScript discovery uses `files`, `include`, `exclude`, inherited settings, and project references. The closest project controls selection. Projects without a configuration use file extensions.
-
-## npm scripts
-
-Run commands at the repository root. The root [environment template](.env.example) lists configuration defaults. Pass settings through the process environment.
-
-| Command | Purpose |
+| Command | Use |
 |---|---|
-| `npm run build` | Build the analysis core and production frontend. |
-| `npm run lint` | Lint frontend sources and tests. |
-| `npm test` | Build core and run the core, server and client suites. |
+| `npm run build` | Build core and the standard client. |
+| `npm run lint` | Lint the client and its tests. |
+| `npm test` | Run core, server, and client unit suites. |
 | `npm run test:core` | Run the core suite. |
-| `npm run test:browser` | Build core and run the Playwright tests against the built frontend. |
-| `npm run snapshots:build` | Generate the example gallery from the pinned repositories. |
-| `npm run start:server` | Build core and start the development backend. |
-| `npm run start:server:production` | Start the backend using existing build output. |
-| `npm run dev:client` | Start Vite with the local API proxy. |
+| `npm run test:browser` | Run Chromium tests against the standard client build. |
+| `npm run build:demo` | Build the static client in `client/dist-demo`. |
+| `npm run test:demo` | Build and test the demo under a project subpath. |
+| `npm run snapshots:build` | Generate the gallery with a configured native image. |
 
-Workspace commands run with `npm run <script> -w <workspace>`.
+Install test Chromium with `npx playwright install chromium`. The default suites omit Docker and live network cases. See the [development guide](docs/DEVELOPMENT.md) for extended tests and workspace commands.
 
-- `core`: `build` compiles the library, `test` runs fixtures, and `test:run` analyzes a supplied project path. Pass the path after `--` and use `--output` to save the graph. With no path, the command analyzes the core workspace.
-- `server`: `dev` calls `predev` to build core before startup, `start` serves existing build output, `prepare:native` builds or locates the development analyzer image, `test` runs server tests, and `test:corpus` checks pinned public repositories.
-- `client`: `dev` serves the frontend, `build` compiles and bundles it, `lint` runs Oxlint, `test` runs unit tests, `test:browser` runs browser integration tests, and `preview` serves the built frontend locally.
+`client/` contains the browser app. `core/` owns graph construction and queries. `server/` contains ingestion and tooling, including `server/analyzers/`. `scripts/` contains repository-level utilities.
+
+## License and third-party notices
+
+A license for Cockpit is pending. Gallery snapshots retain their upstream attribution and license terms. [Third-party notices](THIRD_PARTY_NOTICES.md)
