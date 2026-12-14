@@ -2,803 +2,803 @@
   "nodes": [
     {
       "id": "apps/api/scripts/ingest-light-pollution.js",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/scripts/ingest-light-pollution.js"
+      "path": "apps/api/scripts/ingest-light-pollution.js"
     },
     {
       "id": "apps/api/scripts/ingest-stars.js",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/scripts/ingest-stars.js"
+      "path": "apps/api/scripts/ingest-stars.js"
     },
     {
       "id": "apps/api/src/app.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/app.test.ts"
+      "path": "apps/api/src/app.test.ts"
     },
     {
       "id": "apps/api/src/app.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/app.ts"
+      "path": "apps/api/src/app.ts"
     },
     {
       "id": "apps/api/src/brief/build-brief.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/brief/build-brief.test.ts"
+      "path": "apps/api/src/brief/build-brief.test.ts"
     },
     {
       "id": "apps/api/src/brief/build-brief.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/brief/build-brief.ts"
+      "path": "apps/api/src/brief/build-brief.ts"
     },
     {
       "id": "apps/api/src/brief/compose-brief.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/brief/compose-brief.ts"
+      "path": "apps/api/src/brief/compose-brief.ts"
     },
     {
       "id": "apps/api/src/brief/iss-card.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/brief/iss-card.test.ts"
+      "path": "apps/api/src/brief/iss-card.test.ts"
     },
     {
       "id": "apps/api/src/brief/iss-card.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/brief/iss-card.ts"
+      "path": "apps/api/src/brief/iss-card.ts"
     },
     {
       "id": "apps/api/src/brief/learning-moment.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/brief/learning-moment.test.ts"
+      "path": "apps/api/src/brief/learning-moment.test.ts"
     },
     {
       "id": "apps/api/src/brief/learning-moment.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/brief/learning-moment.ts"
+      "path": "apps/api/src/brief/learning-moment.ts"
     },
     {
       "id": "apps/api/src/brief/neo-imagery-card.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/brief/neo-imagery-card.test.ts"
+      "path": "apps/api/src/brief/neo-imagery-card.test.ts"
     },
     {
       "id": "apps/api/src/brief/neo-imagery-card.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/brief/neo-imagery-card.ts"
+      "path": "apps/api/src/brief/neo-imagery-card.ts"
     },
     {
       "id": "apps/api/src/brief/sky-anchor-card.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/brief/sky-anchor-card.test.ts"
+      "path": "apps/api/src/brief/sky-anchor-card.test.ts"
     },
     {
       "id": "apps/api/src/brief/sky-anchor-card.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/brief/sky-anchor-card.ts"
+      "path": "apps/api/src/brief/sky-anchor-card.ts"
     },
     {
       "id": "apps/api/src/brief/space-weather-card.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/brief/space-weather-card.test.ts"
+      "path": "apps/api/src/brief/space-weather-card.test.ts"
     },
     {
       "id": "apps/api/src/brief/space-weather-card.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/brief/space-weather-card.ts"
+      "path": "apps/api/src/brief/space-weather-card.ts"
     },
     {
       "id": "apps/api/src/brief/visual-passes-cache.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/brief/visual-passes-cache.test.ts"
+      "path": "apps/api/src/brief/visual-passes-cache.test.ts"
     },
     {
       "id": "apps/api/src/brief/visual-passes-cache.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/brief/visual-passes-cache.ts"
+      "path": "apps/api/src/brief/visual-passes-cache.ts"
     },
     {
       "id": "apps/api/src/cache/store.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/cache/store.test.ts"
+      "path": "apps/api/src/cache/store.test.ts"
     },
     {
       "id": "apps/api/src/cache/store.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/cache/store.ts"
+      "path": "apps/api/src/cache/store.ts"
     },
     {
       "id": "apps/api/src/clients/celestrak/celestrak.client.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/celestrak/celestrak.client.test.ts"
+      "path": "apps/api/src/clients/celestrak/celestrak.client.test.ts"
     },
     {
       "id": "apps/api/src/clients/celestrak/celestrak.client.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/celestrak/celestrak.client.ts"
+      "path": "apps/api/src/clients/celestrak/celestrak.client.ts"
     },
     {
       "id": "apps/api/src/clients/celestrak/celestrak.schemas.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/celestrak/celestrak.schemas.ts"
+      "path": "apps/api/src/clients/celestrak/celestrak.schemas.ts"
     },
     {
       "id": "apps/api/src/clients/celestrak/celestrak.types.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/celestrak/celestrak.types.ts"
+      "path": "apps/api/src/clients/celestrak/celestrak.types.ts"
     },
     {
       "id": "apps/api/src/clients/celestrak/index.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/celestrak/index.ts"
+      "path": "apps/api/src/clients/celestrak/index.ts"
     },
     {
       "id": "apps/api/src/clients/gibs/gibs.client.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/gibs/gibs.client.test.ts"
+      "path": "apps/api/src/clients/gibs/gibs.client.test.ts"
     },
     {
       "id": "apps/api/src/clients/gibs/gibs.client.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/gibs/gibs.client.ts"
+      "path": "apps/api/src/clients/gibs/gibs.client.ts"
     },
     {
       "id": "apps/api/src/clients/gibs/index.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/gibs/index.ts"
+      "path": "apps/api/src/clients/gibs/index.ts"
     },
     {
       "id": "apps/api/src/clients/jpl-horizons/index.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/jpl-horizons/index.ts"
+      "path": "apps/api/src/clients/jpl-horizons/index.ts"
     },
     {
       "id": "apps/api/src/clients/jpl-horizons/jpl-horizons.client.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/jpl-horizons/jpl-horizons.client.test.ts"
+      "path": "apps/api/src/clients/jpl-horizons/jpl-horizons.client.test.ts"
     },
     {
       "id": "apps/api/src/clients/jpl-horizons/jpl-horizons.client.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/jpl-horizons/jpl-horizons.client.ts"
+      "path": "apps/api/src/clients/jpl-horizons/jpl-horizons.client.ts"
     },
     {
       "id": "apps/api/src/clients/jpl-horizons/jpl-horizons.schemas.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/jpl-horizons/jpl-horizons.schemas.ts"
+      "path": "apps/api/src/clients/jpl-horizons/jpl-horizons.schemas.ts"
     },
     {
       "id": "apps/api/src/clients/jpl-horizons/jpl-horizons.types.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/jpl-horizons/jpl-horizons.types.ts"
+      "path": "apps/api/src/clients/jpl-horizons/jpl-horizons.types.ts"
     },
     {
       "id": "apps/api/src/clients/n2yo/index.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/n2yo/index.ts"
+      "path": "apps/api/src/clients/n2yo/index.ts"
     },
     {
       "id": "apps/api/src/clients/n2yo/n2yo.client.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/n2yo/n2yo.client.test.ts"
+      "path": "apps/api/src/clients/n2yo/n2yo.client.test.ts"
     },
     {
       "id": "apps/api/src/clients/n2yo/n2yo.client.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/n2yo/n2yo.client.ts"
+      "path": "apps/api/src/clients/n2yo/n2yo.client.ts"
     },
     {
       "id": "apps/api/src/clients/n2yo/n2yo.schemas.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/n2yo/n2yo.schemas.ts"
+      "path": "apps/api/src/clients/n2yo/n2yo.schemas.ts"
     },
     {
       "id": "apps/api/src/clients/n2yo/n2yo.types.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/n2yo/n2yo.types.ts"
+      "path": "apps/api/src/clients/n2yo/n2yo.types.ts"
     },
     {
       "id": "apps/api/src/clients/nasa/index.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/nasa/index.ts"
+      "path": "apps/api/src/clients/nasa/index.ts"
     },
     {
       "id": "apps/api/src/clients/nasa/nasa.client.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/nasa/nasa.client.test.ts"
+      "path": "apps/api/src/clients/nasa/nasa.client.test.ts"
     },
     {
       "id": "apps/api/src/clients/nasa/nasa.client.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/nasa/nasa.client.ts"
+      "path": "apps/api/src/clients/nasa/nasa.client.ts"
     },
     {
       "id": "apps/api/src/clients/nasa/nasa.schemas.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/nasa/nasa.schemas.ts"
+      "path": "apps/api/src/clients/nasa/nasa.schemas.ts"
     },
     {
       "id": "apps/api/src/clients/nasa/nasa.types.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/nasa/nasa.types.ts"
+      "path": "apps/api/src/clients/nasa/nasa.types.ts"
     },
     {
       "id": "apps/api/src/clients/open-meteo/index.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/open-meteo/index.ts"
+      "path": "apps/api/src/clients/open-meteo/index.ts"
     },
     {
       "id": "apps/api/src/clients/open-meteo/open-meteo.client.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/open-meteo/open-meteo.client.test.ts"
+      "path": "apps/api/src/clients/open-meteo/open-meteo.client.test.ts"
     },
     {
       "id": "apps/api/src/clients/open-meteo/open-meteo.client.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/open-meteo/open-meteo.client.ts"
+      "path": "apps/api/src/clients/open-meteo/open-meteo.client.ts"
     },
     {
       "id": "apps/api/src/clients/open-meteo/open-meteo.schemas.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/open-meteo/open-meteo.schemas.ts"
+      "path": "apps/api/src/clients/open-meteo/open-meteo.schemas.ts"
     },
     {
       "id": "apps/api/src/clients/open-meteo/open-meteo.types.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/open-meteo/open-meteo.types.ts"
+      "path": "apps/api/src/clients/open-meteo/open-meteo.types.ts"
     },
     {
       "id": "apps/api/src/clients/space-track/index.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/space-track/index.ts"
+      "path": "apps/api/src/clients/space-track/index.ts"
     },
     {
       "id": "apps/api/src/clients/space-track/space-track.client.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/space-track/space-track.client.test.ts"
+      "path": "apps/api/src/clients/space-track/space-track.client.test.ts"
     },
     {
       "id": "apps/api/src/clients/space-track/space-track.client.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/space-track/space-track.client.ts"
+      "path": "apps/api/src/clients/space-track/space-track.client.ts"
     },
     {
       "id": "apps/api/src/clients/space-track/space-track.types.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/space-track/space-track.types.ts"
+      "path": "apps/api/src/clients/space-track/space-track.types.ts"
     },
     {
       "id": "apps/api/src/clients/static/light-pollution.client.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/static/light-pollution.client.test.ts"
+      "path": "apps/api/src/clients/static/light-pollution.client.test.ts"
     },
     {
       "id": "apps/api/src/clients/static/light-pollution.client.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/static/light-pollution.client.ts"
+      "path": "apps/api/src/clients/static/light-pollution.client.ts"
     },
     {
       "id": "apps/api/src/clients/static/stars-catalog-integrity.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/static/stars-catalog-integrity.test.ts"
+      "path": "apps/api/src/clients/static/stars-catalog-integrity.test.ts"
     },
     {
       "id": "apps/api/src/clients/swpc/index.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/swpc/index.ts"
+      "path": "apps/api/src/clients/swpc/index.ts"
     },
     {
       "id": "apps/api/src/clients/swpc/swpc.client.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/swpc/swpc.client.test.ts"
+      "path": "apps/api/src/clients/swpc/swpc.client.test.ts"
     },
     {
       "id": "apps/api/src/clients/swpc/swpc.client.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/swpc/swpc.client.ts"
+      "path": "apps/api/src/clients/swpc/swpc.client.ts"
     },
     {
       "id": "apps/api/src/clients/swpc/swpc.schemas.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/swpc/swpc.schemas.ts"
+      "path": "apps/api/src/clients/swpc/swpc.schemas.ts"
     },
     {
       "id": "apps/api/src/clients/swpc/swpc.types.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/clients/swpc/swpc.types.ts"
+      "path": "apps/api/src/clients/swpc/swpc.types.ts"
     },
     {
       "id": "apps/api/src/db/client.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/db/client.test.ts"
+      "path": "apps/api/src/db/client.test.ts"
     },
     {
       "id": "apps/api/src/db/client.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/db/client.ts"
+      "path": "apps/api/src/db/client.ts"
     },
     {
       "id": "apps/api/src/index.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/index.ts"
+      "path": "apps/api/src/index.ts"
     },
     {
       "id": "apps/api/src/integration/phase3-orchestration.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/integration/phase3-orchestration.test.ts"
+      "path": "apps/api/src/integration/phase3-orchestration.test.ts"
     },
     {
       "id": "apps/api/src/lib/fetch-with-retry.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/lib/fetch-with-retry.test.ts"
+      "path": "apps/api/src/lib/fetch-with-retry.test.ts"
     },
     {
       "id": "apps/api/src/lib/fetch-with-retry.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/lib/fetch-with-retry.ts"
+      "path": "apps/api/src/lib/fetch-with-retry.ts"
     },
     {
       "id": "apps/api/src/lib/tle.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/lib/tle.ts"
+      "path": "apps/api/src/lib/tle.ts"
     },
     {
       "id": "apps/api/src/poller/fast-tier.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/poller/fast-tier.test.ts"
+      "path": "apps/api/src/poller/fast-tier.test.ts"
     },
     {
       "id": "apps/api/src/poller/fast-tier.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/poller/fast-tier.ts"
+      "path": "apps/api/src/poller/fast-tier.ts"
     },
     {
       "id": "apps/api/src/poller/slow-tier.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/poller/slow-tier.test.ts"
+      "path": "apps/api/src/poller/slow-tier.test.ts"
     },
     {
       "id": "apps/api/src/poller/slow-tier.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/poller/slow-tier.ts"
+      "path": "apps/api/src/poller/slow-tier.ts"
     },
     {
       "id": "apps/api/src/poller/store.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/poller/store.test.ts"
+      "path": "apps/api/src/poller/store.test.ts"
     },
     {
       "id": "apps/api/src/poller/store.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/poller/store.ts"
+      "path": "apps/api/src/poller/store.ts"
     },
     {
       "id": "apps/api/src/predictions/accuracy.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/predictions/accuracy.test.ts"
+      "path": "apps/api/src/predictions/accuracy.test.ts"
     },
     {
       "id": "apps/api/src/predictions/accuracy.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/predictions/accuracy.ts"
+      "path": "apps/api/src/predictions/accuracy.ts"
     },
     {
       "id": "apps/api/src/predictions/history.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/predictions/history.test.ts"
+      "path": "apps/api/src/predictions/history.test.ts"
     },
     {
       "id": "apps/api/src/predictions/history.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/predictions/history.ts"
+      "path": "apps/api/src/predictions/history.ts"
     },
     {
       "id": "apps/api/src/routes/brief.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/routes/brief.test.ts"
+      "path": "apps/api/src/routes/brief.test.ts"
     },
     {
       "id": "apps/api/src/routes/brief.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/routes/brief.ts"
+      "path": "apps/api/src/routes/brief.ts"
     },
     {
       "id": "apps/api/src/routes/health.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/routes/health.test.ts"
+      "path": "apps/api/src/routes/health.test.ts"
     },
     {
       "id": "apps/api/src/routes/health.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/routes/health.ts"
+      "path": "apps/api/src/routes/health.ts"
     },
     {
       "id": "apps/api/src/routes/outage.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/routes/outage.test.ts"
+      "path": "apps/api/src/routes/outage.test.ts"
     },
     {
       "id": "apps/api/src/routes/satellites.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/routes/satellites.test.ts"
+      "path": "apps/api/src/routes/satellites.test.ts"
     },
     {
       "id": "apps/api/src/routes/satellites.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/routes/satellites.ts"
+      "path": "apps/api/src/routes/satellites.ts"
     },
     {
       "id": "apps/api/src/routes/stream.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/routes/stream.test.ts"
+      "path": "apps/api/src/routes/stream.test.ts"
     },
     {
       "id": "apps/api/src/routes/stream.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/routes/stream.ts"
+      "path": "apps/api/src/routes/stream.ts"
     },
     {
       "id": "apps/api/src/test-support/db.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/test-support/db.ts"
+      "path": "apps/api/src/test-support/db.ts"
     },
     {
       "id": "apps/api/src/util/time-match.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/util/time-match.test.ts"
+      "path": "apps/api/src/util/time-match.test.ts"
     },
     {
       "id": "apps/api/src/util/time-match.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/src/util/time-match.ts"
+      "path": "apps/api/src/util/time-match.ts"
     },
     {
       "id": "apps/api/vitest.config.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/vitest.config.ts"
+      "path": "apps/api/vitest.config.ts"
     },
     {
       "id": "apps/api/vitest.workspace.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/api/vitest.workspace.ts"
+      "path": "apps/api/vitest.workspace.ts"
     },
     {
       "id": "apps/web/src/App.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/App.tsx"
+      "path": "apps/web/src/App.tsx"
     },
     {
       "id": "apps/web/src/components/brief/CausalChainFlow.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/brief/CausalChainFlow.tsx"
+      "path": "apps/web/src/components/brief/CausalChainFlow.tsx"
     },
     {
       "id": "apps/web/src/components/brief/Hero.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/brief/Hero.tsx"
+      "path": "apps/web/src/components/brief/Hero.tsx"
     },
     {
       "id": "apps/web/src/components/brief/HorizonBand.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/brief/HorizonBand.tsx"
+      "path": "apps/web/src/components/brief/HorizonBand.tsx"
     },
     {
       "id": "apps/web/src/components/brief/IssTrajectoryArc.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/brief/IssTrajectoryArc.tsx"
+      "path": "apps/web/src/components/brief/IssTrajectoryArc.tsx"
     },
     {
       "id": "apps/web/src/components/brief/MeteorShowerCard.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/brief/MeteorShowerCard.test.ts"
+      "path": "apps/web/src/components/brief/MeteorShowerCard.test.ts"
     },
     {
       "id": "apps/web/src/components/brief/MeteorShowerCard.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/brief/MeteorShowerCard.tsx"
+      "path": "apps/web/src/components/brief/MeteorShowerCard.tsx"
     },
     {
       "id": "apps/web/src/components/brief/MoonPhaseGraphic.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/brief/MoonPhaseGraphic.tsx"
+      "path": "apps/web/src/components/brief/MoonPhaseGraphic.tsx"
     },
     {
       "id": "apps/web/src/components/brief/MoonTimeline.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/brief/MoonTimeline.tsx"
+      "path": "apps/web/src/components/brief/MoonTimeline.tsx"
     },
     {
       "id": "apps/web/src/components/brief/NeoDistanceScale.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/brief/NeoDistanceScale.tsx"
+      "path": "apps/web/src/components/brief/NeoDistanceScale.tsx"
     },
     {
       "id": "apps/web/src/components/brief/NeoSizeComparison.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/brief/NeoSizeComparison.tsx"
+      "path": "apps/web/src/components/brief/NeoSizeComparison.tsx"
     },
     {
       "id": "apps/web/src/components/brief/SkyQualityStatus.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/brief/SkyQualityStatus.tsx"
+      "path": "apps/web/src/components/brief/SkyQualityStatus.tsx"
     },
     {
       "id": "apps/web/src/components/brief/SolarWindTelemetry.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/brief/SolarWindTelemetry.tsx"
+      "path": "apps/web/src/components/brief/SolarWindTelemetry.tsx"
     },
     {
       "id": "apps/web/src/components/common/ConfidenceTicks.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/common/ConfidenceTicks.tsx"
+      "path": "apps/web/src/components/common/ConfidenceTicks.tsx"
     },
     {
       "id": "apps/web/src/components/common/DataSourcesList.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/common/DataSourcesList.test.ts"
+      "path": "apps/web/src/components/common/DataSourcesList.test.ts"
     },
     {
       "id": "apps/web/src/components/common/DataSourcesList.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/common/DataSourcesList.tsx"
+      "path": "apps/web/src/components/common/DataSourcesList.tsx"
     },
     {
       "id": "apps/web/src/components/common/FreshnessIndicator.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/common/FreshnessIndicator.tsx"
+      "path": "apps/web/src/components/common/FreshnessIndicator.tsx"
     },
     {
       "id": "apps/web/src/components/common/LivePulse.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/common/LivePulse.tsx"
+      "path": "apps/web/src/components/common/LivePulse.tsx"
     },
     {
       "id": "apps/web/src/components/explore/AuroralRing.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/explore/AuroralRing.tsx"
+      "path": "apps/web/src/components/explore/AuroralRing.tsx"
     },
     {
       "id": "apps/web/src/components/explore/CameraController.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/explore/CameraController.tsx"
+      "path": "apps/web/src/components/explore/CameraController.tsx"
     },
     {
       "id": "apps/web/src/components/explore/CardinalMarks.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/explore/CardinalMarks.tsx"
+      "path": "apps/web/src/components/explore/CardinalMarks.tsx"
     },
     {
       "id": "apps/web/src/components/explore/CelestialMarkers.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/explore/CelestialMarkers.tsx"
+      "path": "apps/web/src/components/explore/CelestialMarkers.tsx"
     },
     {
       "id": "apps/web/src/components/explore/ConstellationLines.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/explore/ConstellationLines.tsx"
+      "path": "apps/web/src/components/explore/ConstellationLines.tsx"
     },
     {
       "id": "apps/web/src/components/explore/DiegeticText.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/explore/DiegeticText.tsx"
+      "path": "apps/web/src/components/explore/DiegeticText.tsx"
     },
     {
       "id": "apps/web/src/components/explore/DiegeticTextMirror.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/explore/DiegeticTextMirror.tsx"
+      "path": "apps/web/src/components/explore/DiegeticTextMirror.tsx"
     },
     {
       "id": "apps/web/src/components/explore/diegeticTextStore.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/explore/diegeticTextStore.ts"
+      "path": "apps/web/src/components/explore/diegeticTextStore.ts"
     },
     {
       "id": "apps/web/src/components/explore/HeliospherePulse.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/explore/HeliospherePulse.tsx"
+      "path": "apps/web/src/components/explore/HeliospherePulse.tsx"
     },
     {
       "id": "apps/web/src/components/explore/OpeningSequence.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/explore/OpeningSequence.tsx"
+      "path": "apps/web/src/components/explore/OpeningSequence.tsx"
     },
     {
       "id": "apps/web/src/components/explore/SkyDome.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/explore/SkyDome.tsx"
+      "path": "apps/web/src/components/explore/SkyDome.tsx"
     },
     {
       "id": "apps/web/src/components/explore/StarField.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/explore/StarField.tsx"
+      "path": "apps/web/src/components/explore/StarField.tsx"
     },
     {
       "id": "apps/web/src/components/nav/PersistentNav.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/components/nav/PersistentNav.tsx"
+      "path": "apps/web/src/components/nav/PersistentNav.tsx"
     },
     {
       "id": "apps/web/src/hooks/useDeviceOrientation.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/hooks/useDeviceOrientation.test.ts"
+      "path": "apps/web/src/hooks/useDeviceOrientation.test.ts"
     },
     {
       "id": "apps/web/src/hooks/useDeviceOrientation.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/hooks/useDeviceOrientation.ts"
+      "path": "apps/web/src/hooks/useDeviceOrientation.ts"
     },
     {
       "id": "apps/web/src/hooks/useSatellites.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/hooks/useSatellites.ts"
+      "path": "apps/web/src/hooks/useSatellites.ts"
     },
     {
       "id": "apps/web/src/hooks/useSpaceWeather.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/hooks/useSpaceWeather.ts"
+      "path": "apps/web/src/hooks/useSpaceWeather.ts"
     },
     {
       "id": "apps/web/src/index.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/index.ts"
+      "path": "apps/web/src/index.ts"
     },
     {
       "id": "apps/web/src/lib/api.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/api.ts"
+      "path": "apps/web/src/lib/api.ts"
     },
     {
       "id": "apps/web/src/lib/brief-headline.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/brief-headline.test.ts"
+      "path": "apps/web/src/lib/brief-headline.test.ts"
     },
     {
       "id": "apps/web/src/lib/brief-headline.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/brief-headline.ts"
+      "path": "apps/web/src/lib/brief-headline.ts"
     },
     {
       "id": "apps/web/src/lib/color.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/color.ts"
+      "path": "apps/web/src/lib/color.ts"
     },
     {
       "id": "apps/web/src/lib/config.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/config.ts"
+      "path": "apps/web/src/lib/config.ts"
     },
     {
       "id": "apps/web/src/lib/constellation-lines.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/constellation-lines.test.ts"
+      "path": "apps/web/src/lib/constellation-lines.test.ts"
     },
     {
       "id": "apps/web/src/lib/constellation-lines.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/constellation-lines.ts"
+      "path": "apps/web/src/lib/constellation-lines.ts"
     },
     {
       "id": "apps/web/src/lib/dev-sim-satellites.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/dev-sim-satellites.test.ts"
+      "path": "apps/web/src/lib/dev-sim-satellites.test.ts"
     },
     {
       "id": "apps/web/src/lib/dev-sim-satellites.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/dev-sim-satellites.ts"
+      "path": "apps/web/src/lib/dev-sim-satellites.ts"
     },
     {
       "id": "apps/web/src/lib/explore-interaction.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/explore-interaction.test.ts"
+      "path": "apps/web/src/lib/explore-interaction.test.ts"
     },
     {
       "id": "apps/web/src/lib/explore-interaction.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/explore-interaction.ts"
+      "path": "apps/web/src/lib/explore-interaction.ts"
     },
     {
       "id": "apps/web/src/lib/format-preferences.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/format-preferences.test.ts"
+      "path": "apps/web/src/lib/format-preferences.test.ts"
     },
     {
       "id": "apps/web/src/lib/format-preferences.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/format-preferences.ts"
+      "path": "apps/web/src/lib/format-preferences.ts"
     },
     {
       "id": "apps/web/src/lib/horizon-band.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/horizon-band.test.ts"
+      "path": "apps/web/src/lib/horizon-band.test.ts"
     },
     {
       "id": "apps/web/src/lib/horizon-band.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/horizon-band.ts"
+      "path": "apps/web/src/lib/horizon-band.ts"
     },
     {
       "id": "apps/web/src/lib/iss-position.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/iss-position.test.ts"
+      "path": "apps/web/src/lib/iss-position.test.ts"
     },
     {
       "id": "apps/web/src/lib/iss-position.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/iss-position.ts"
+      "path": "apps/web/src/lib/iss-position.ts"
     },
     {
       "id": "apps/web/src/lib/landing-page.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/landing-page.test.ts"
+      "path": "apps/web/src/lib/landing-page.test.ts"
     },
     {
       "id": "apps/web/src/lib/landing-page.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/landing-page.ts"
+      "path": "apps/web/src/lib/landing-page.ts"
     },
     {
       "id": "apps/web/src/lib/learning-moments.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/learning-moments.test.ts"
+      "path": "apps/web/src/lib/learning-moments.test.ts"
     },
     {
       "id": "apps/web/src/lib/learning-moments.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/learning-moments.ts"
+      "path": "apps/web/src/lib/learning-moments.ts"
     },
     {
       "id": "apps/web/src/lib/meteor-showers.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/meteor-showers.test.ts"
+      "path": "apps/web/src/lib/meteor-showers.test.ts"
     },
     {
       "id": "apps/web/src/lib/meteor-showers.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/meteor-showers.ts"
+      "path": "apps/web/src/lib/meteor-showers.ts"
     },
     {
       "id": "apps/web/src/lib/motion.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/motion.test.ts"
+      "path": "apps/web/src/lib/motion.test.ts"
     },
     {
       "id": "apps/web/src/lib/motion.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/motion.ts"
+      "path": "apps/web/src/lib/motion.ts"
     },
     {
       "id": "apps/web/src/lib/opening-sequence.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/opening-sequence.ts"
+      "path": "apps/web/src/lib/opening-sequence.ts"
     },
     {
       "id": "apps/web/src/lib/pass-interpolation.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/pass-interpolation.ts"
+      "path": "apps/web/src/lib/pass-interpolation.ts"
     },
     {
       "id": "apps/web/src/lib/semantic-zoom.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/semantic-zoom.test.ts"
+      "path": "apps/web/src/lib/semantic-zoom.test.ts"
     },
     {
       "id": "apps/web/src/lib/semantic-zoom.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/semantic-zoom.ts"
+      "path": "apps/web/src/lib/semantic-zoom.ts"
     },
     {
       "id": "apps/web/src/lib/sky-quality.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/sky-quality.test.ts"
+      "path": "apps/web/src/lib/sky-quality.test.ts"
     },
     {
       "id": "apps/web/src/lib/sky-quality.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/sky-quality.ts"
+      "path": "apps/web/src/lib/sky-quality.ts"
     },
     {
       "id": "apps/web/src/lib/space-weather-status.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/space-weather-status.test.ts"
+      "path": "apps/web/src/lib/space-weather-status.test.ts"
     },
     {
       "id": "apps/web/src/lib/space-weather-status.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/lib/space-weather-status.ts"
+      "path": "apps/web/src/lib/space-weather-status.ts"
     },
     {
       "id": "apps/web/src/main.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/main.tsx"
+      "path": "apps/web/src/main.tsx"
     },
     {
       "id": "apps/web/src/pages/AboutPage.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/pages/AboutPage.tsx"
+      "path": "apps/web/src/pages/AboutPage.tsx"
     },
     {
       "id": "apps/web/src/pages/BriefPage.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/pages/BriefPage.tsx"
+      "path": "apps/web/src/pages/BriefPage.tsx"
     },
     {
       "id": "apps/web/src/pages/ExplorePage.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/pages/ExplorePage.tsx"
+      "path": "apps/web/src/pages/ExplorePage.tsx"
     },
     {
       "id": "apps/web/src/pages/SettingsPage.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/pages/SettingsPage.tsx"
+      "path": "apps/web/src/pages/SettingsPage.tsx"
     },
     {
       "id": "apps/web/src/pages/StatusPage.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/pages/StatusPage.test.ts"
+      "path": "apps/web/src/pages/StatusPage.test.ts"
     },
     {
       "id": "apps/web/src/pages/StatusPage.tsx",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/pages/StatusPage.tsx"
+      "path": "apps/web/src/pages/StatusPage.tsx"
     },
     {
       "id": "apps/web/src/store/index.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/store/index.ts"
+      "path": "apps/web/src/store/index.ts"
     },
     {
       "id": "apps/web/src/store/store.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/src/store/store.test.ts"
+      "path": "apps/web/src/store/store.test.ts"
     },
     {
       "id": "apps/web/vite.config.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/vite.config.ts"
+      "path": "apps/web/vite.config.ts"
     },
     {
       "id": "apps/web/vitest.config.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/apps/web/vitest.config.ts"
+      "path": "apps/web/vitest.config.ts"
     },
     {
       "id": "packages/shared/src/constants.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/constants.ts"
+      "path": "packages/shared/src/constants.ts"
     },
     {
       "id": "packages/shared/src/engines/aurora.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/engines/aurora.test.ts"
+      "path": "packages/shared/src/engines/aurora.test.ts"
     },
     {
       "id": "packages/shared/src/engines/aurora.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/engines/aurora.ts"
+      "path": "packages/shared/src/engines/aurora.ts"
     },
     {
       "id": "packages/shared/src/engines/causal-engine.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/engines/causal-engine.test.ts"
+      "path": "packages/shared/src/engines/causal-engine.test.ts"
     },
     {
       "id": "packages/shared/src/engines/causal-engine.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/engines/causal-engine.ts"
+      "path": "packages/shared/src/engines/causal-engine.ts"
     },
     {
       "id": "packages/shared/src/engines/cme-arrival.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/engines/cme-arrival.test.ts"
+      "path": "packages/shared/src/engines/cme-arrival.test.ts"
     },
     {
       "id": "packages/shared/src/engines/cme-arrival.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/engines/cme-arrival.ts"
+      "path": "packages/shared/src/engines/cme-arrival.ts"
     },
     {
       "id": "packages/shared/src/engines/moon-position.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/engines/moon-position.test.ts"
+      "path": "packages/shared/src/engines/moon-position.test.ts"
     },
     {
       "id": "packages/shared/src/engines/moon-position.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/engines/moon-position.ts"
+      "path": "packages/shared/src/engines/moon-position.ts"
     },
     {
       "id": "packages/shared/src/engines/neo.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/engines/neo.test.ts"
+      "path": "packages/shared/src/engines/neo.test.ts"
     },
     {
       "id": "packages/shared/src/engines/neo.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/engines/neo.ts"
+      "path": "packages/shared/src/engines/neo.ts"
     },
     {
       "id": "packages/shared/src/engines/sky-dome.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/engines/sky-dome.test.ts"
+      "path": "packages/shared/src/engines/sky-dome.test.ts"
     },
     {
       "id": "packages/shared/src/engines/sky-dome.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/engines/sky-dome.ts"
+      "path": "packages/shared/src/engines/sky-dome.ts"
     },
     {
       "id": "packages/shared/src/engines/star-position.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/engines/star-position.test.ts"
+      "path": "packages/shared/src/engines/star-position.test.ts"
     },
     {
       "id": "packages/shared/src/engines/star-position.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/engines/star-position.ts"
+      "path": "packages/shared/src/engines/star-position.ts"
     },
     {
       "id": "packages/shared/src/engines/sun-position.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/engines/sun-position.test.ts"
+      "path": "packages/shared/src/engines/sun-position.test.ts"
     },
     {
       "id": "packages/shared/src/engines/sun-position.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/engines/sun-position.ts"
+      "path": "packages/shared/src/engines/sun-position.ts"
     },
     {
       "id": "packages/shared/src/engines/twilight.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/engines/twilight.test.ts"
+      "path": "packages/shared/src/engines/twilight.test.ts"
     },
     {
       "id": "packages/shared/src/engines/twilight.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/engines/twilight.ts"
+      "path": "packages/shared/src/engines/twilight.ts"
     },
     {
       "id": "packages/shared/src/geo.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/geo.test.ts"
+      "path": "packages/shared/src/geo.test.ts"
     },
     {
       "id": "packages/shared/src/geo.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/geo.ts"
+      "path": "packages/shared/src/geo.ts"
     },
     {
       "id": "packages/shared/src/index.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/index.test.ts"
+      "path": "packages/shared/src/index.test.ts"
     },
     {
       "id": "packages/shared/src/index.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/index.ts"
+      "path": "packages/shared/src/index.ts"
     },
     {
       "id": "packages/shared/src/math-utils.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/math-utils.test.ts"
+      "path": "packages/shared/src/math-utils.test.ts"
     },
     {
       "id": "packages/shared/src/math-utils.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/math-utils.ts"
+      "path": "packages/shared/src/math-utils.ts"
     },
     {
       "id": "packages/shared/src/vector.test.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/vector.test.ts"
+      "path": "packages/shared/src/vector.test.ts"
     },
     {
       "id": "packages/shared/src/vector.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/src/vector.ts"
+      "path": "packages/shared/src/vector.ts"
     },
     {
       "id": "packages/shared/vitest.config.ts",
-      "path": "C:/Users/Asus/AppData/Local/Temp/cockpit-repo-qPnIf2/packages/shared/vitest.config.ts"
+      "path": "packages/shared/vitest.config.ts"
     }
   ],
   "edges": [
