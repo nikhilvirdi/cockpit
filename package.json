@@ -16,5 +16,9 @@
     "start:server": "npm --workspace=server run dev",
     "start:server:production": "npm --workspace=server start",
     "dev:client": "npm --workspace=client run dev"
+  },
+  "overrides": {
+    "body-parser": "1.20.9",
+    "qs": "6.17.2"
   }
 }
