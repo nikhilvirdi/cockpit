@@ -48,7 +48,8 @@ test('the demo works under a project subpath without an analysis backend', async
   assert.ok(await page.getByRole('img', { name: 'Cockpit' }).evaluate(img => img.decode().then(() => img.naturalWidth)));
   assert.match(await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content'), /default-src 'none'/);
   const index = await (await fetch(url + 'examples/index.json')).json();
-  assert.ok(index.length >= 3);
+  const library = index.find(entry => entry.name === 'es-toolkit source');
+  assert.ok(library && library.fileCount >= 300 && library.fileCount <= 800);
   assert.ok(index.some(example => example.gzip));
 
   const gallery = page.getByRole('list', { name: 'Precomputed examples' });
@@ -62,6 +63,16 @@ test('the demo works under a project subpath without an analysis backend', async
     await page.getByText('Start here', { exact: true }).waitFor();
     await page.locator('.graph-surface canvas').first().waitFor();
     assert.match(await gallery.getByRole('button', { name: new RegExp(`^${entry.name} `) }).innerText(), new RegExp(entry.license));
+    if (entry === library) {
+      await page.getByRole('list', { name: 'Language coverage summary' })
+        .getByText(`TypeScript: ${entry.fileCount} of ${entry.fileCount} files verified`).waitFor();
+      const firstScreen = page.locator('.graph-surface');
+      await page.waitForFunction(() => {
+        const graph = document.querySelector('.graph-surface')?._cyreg?.cy;
+        return graph?.nodes().length > 1 && graph.edges().length > 0;
+      });
+      await firstScreen.locator('canvas').first().waitFor({ state: 'visible' });
+    }
   }
   await gallery.getByRole('button', { name: /^p-limit / }).click();
   await page.locator('.snapshot-banner').getByText(index[0].commit.slice(0, 12)).waitFor();
