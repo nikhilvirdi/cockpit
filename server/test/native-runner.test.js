@@ -11,6 +11,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const AdmZip = require('adm-zip');
 const { nativeProvider, runAnalyzerContainer, removeExpiredAnalyzers } = require('../src/native-runner');
 const { analyzeJavaScript } = require('../src/javascript-analysis');
+const { validateImage } = require('../src/docker-runtime');
 
 test('container cleanup removes only labeled analyzers past their expiry', async () => {
   const calls = [];
@@ -188,7 +189,8 @@ test('an HTTP disconnect removes the live analyzer container and both workspaces
   timeout: 60_000,
 }, async () => {
   const previous = process.env.COCKPIT_ANALYZER_IMAGE;
-  process.env.COCKPIT_ANALYZER_IMAGE = process.env.COCKPIT_TEST_DISCONNECT_IMAGE;
+  const image = validateImage(process.env.COCKPIT_TEST_DISCONNECT_IMAGE);
+  process.env.COCKPIT_ANALYZER_IMAGE = image;
   const server = createServer(require('../src/index')).listen(0, '127.0.0.1');
   const controller = new AbortController();
   let upload;
@@ -197,7 +199,7 @@ test('an HTTP disconnect removes the live analyzer container and both workspaces
     throw error;
   });
   const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', timeout: 5000 });
-  const containerRows = () => docker('ps', '-a', '--no-trunc', '--filter', 'ancestor=' + process.env.COCKPIT_TEST_DISCONNECT_IMAGE,
+  const containerRows = () => docker('ps', '-a', '--no-trunc', '--filter', 'ancestor=' + image,
     '--format', '{{.ID}} {{.State}} {{.Mounts}}');
   try {
     await once(server, 'listening');
@@ -210,7 +212,7 @@ test('an HTTP disconnect removes the live analyzer container and both workspaces
       method: 'POST', body: form, signal: controller.signal,
     }).catch(error => error);
     let workspace, analysisDir, container;
-    const startedBy = Date.now() + 30_000;
+    const startedBy = Date.now() + 15_000;
     while (!container && Date.now() < startedBy) {
       const folders = await fs.readdir(os.tmpdir());
       for (const folder of folders) {
