@@ -4,12 +4,12 @@ const os = require('node:os');
 const path = require('node:path');
 const { gzipSync } = require('node:zlib');
 const { analyzeWorkspace } = require('@cockpit/core');
-const { checkout } = require('./check-corpus');
-const { validateImage } = require('../src/docker-runtime');
-const { nativeProvider } = require('../src/native-runner');
-const { retainSourceExcerpts } = require('../src/source-excerpts');
-const { parseSnapshot, serializeSnapshot } = require('../../client/src/snapshot.ts');
-const corpus = require('../test/corpus.json');
+const { checkout } = require('../server/scripts/check-corpus');
+const { validateImage } = require('../server/src/docker-runtime');
+const { nativeProvider } = require('../server/src/native-runner');
+const { retainSourceExcerpts } = require('../server/src/source-excerpts');
+const { parseSnapshot, serializeSnapshot } = require('../client/src/snapshot.ts');
+const corpus = require('../server/test/corpus.json');
 
 const gallery = [
   { repo: 'sindresorhus/p-limit', name: 'p-limit', attribution: 'Sindre Sorhus', license: 'MIT', notice: 'license',
@@ -23,14 +23,14 @@ const gzipThreshold = 32 * 1024;
 
 async function main() {
   validateImage(process.env.COCKPIT_ANALYZER_IMAGE);
-  const destination = path.resolve(__dirname, '../../client/public/examples');
+  const destination = path.resolve(__dirname, '../client/public/examples');
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-examples-'));
   const now = new Date();
   const index = [];
   try {
     for (const example of gallery) {
       const pinned = corpus.find(entry => entry.repo === example.repo);
-      assert.ok(pinned, `${example.repo} must belong to the golden corpus.`);
+      assert.ok(pinned, `${example.repo} must belong to the public repository corpus.`);
       const root = await fs.mkdtemp(path.join(temporary, 'repo-'));
       await checkout(pinned, root);
       const notice = await fs.readFile(path.join(root, example.notice), 'utf8');

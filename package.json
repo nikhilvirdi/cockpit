@@ -12,13 +12,17 @@
     "test": "npm --workspace=core run build && npm --workspace=core run test && npm --workspace=server run test && npm --workspace=client run test",
     "test:core": "npm --workspace=core run test",
     "test:browser": "npm --workspace=core run build && npm --workspace=client run test:browser",
-    "snapshots:build": "npm -w core run build && npm -w core exec -- tsx ../server/scripts/build-snapshots.js",
+    "snapshots:build": "npm --workspace=core run build && tsx scripts/build-snapshots.js",
     "start:server": "npm --workspace=server run dev",
     "start:server:production": "npm --workspace=server start",
-    "dev:client": "npm --workspace=client run dev"
+    "dev:client": "npm --workspace=client run dev",
+    "lint": "npm --workspace=client run lint"
   },
   "overrides": {
     "body-parser": "1.20.9",
     "qs": "6.17.2"
+  },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
   }
 }
