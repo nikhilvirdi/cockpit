@@ -118,8 +118,5 @@ Set `COCKPIT_ANALYZER_IMAGE` to a pinned image for this checkout, run `npm -w co
 
 Madge 8.0.0 compares edges between Cockpit's analyzed JS/TS files. In p-limit it resolves `index.test-d.ts`'s `./index.js` import to the declaration file `index.d.ts`. Cockpit tracks the implementation file `index.js` in its source graph, which accounts for the extra edge. The Go comparison deduplicates file-to-package edges into package pairs and compares workspace packages only. `go/packages` and `go list` share Go tooling. These comparisons do not validate call edges or claims of exhaustive coverage.
 
-The separate pinned NestJS comparison matched 2,964 of 3,396 Madge pairs with resolved edges (87.3%). Another 432 matched as heuristic edges inferred from root aliases. Madge reads the same root aliases and does not independently verify those pairs. [Comparison scope and results](docs/REAL_WORLD_FOLLOWUP.md#typescript-workspace-alias-diagnosis)
 
 With TypeScript configuration applied to discovery, ufo changes from **22 / 31 / 161** to **7 / 17 / 99**. Its tests and ESLint configuration are outside the selected source set. Madge shares all 17 remaining edges. The other five repositories retain their baseline counts. Cockpit uses `files`, `include`, `exclude`, inherited settings, and project references through the TypeScript compiler. In a monorepo the closest project controls selection. Projects without any config retain discovery by extension.
-
-See [PERFORMANCE.md](PERFORMANCE.md) for upload pipeline measurements, limit behavior, and the benchmark command.

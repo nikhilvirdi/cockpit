@@ -1,7 +1,52 @@
-node_modules
-dist
-build
-.cache
+# Local records
+/.internal/
+
+# Dependencies and build output
+node_modules/
+dist/
+dist-ssr/
+build/
+*.tsbuildinfo
+.cache/
+
+# Test output
+coverage/
+playwright-report/
+playwright/.cache/
+test-results/
+test-output/
+*.trace.zip
+
+# Logs and workspaces
 *.log
+logs/
+/tmp/
+/temp/
+/workspaces/
+
+# Local environment
+.env
+.env.*
+!.env.example
+*.local
+
+# OS and editor files
 .DS_Store
-coverage
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+*.code-workspace
+*.suo
+*.ntvs*
+*.njsproj
+*.sw?
+
+# Local tooling
+.agents/
+.claude/
+.codex/
+.cursor/
+.github/copilot-instructions.md
+AGENTS.md
+CLAUDE.md
