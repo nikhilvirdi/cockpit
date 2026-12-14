@@ -381,7 +381,8 @@ test('path finder searches the full file graph and opens hop evidence', async t 
   assert.ok(await page.locator('.graph-surface').evaluate(el => {
     const cy = el._cyreg.cy;
     return cy.getElementById('node:app/start.ts').parent().nonempty() && cy.getElementById('node:lib/end.ts').parent().nonempty()
-      && cy.edges('.path-match.heuristic-edge').length === 1;
+      && cy.edges('.path-match.heuristic-edge').length === 1
+      && cy.edges('.path-match.heuristic-edge').first().style('line-style') === 'dotted';
   }));
   await finder.getByLabel('Path', { exact: true }).selectOption('1');
   assert.equal(await finder.getByRole('button', { name: /^Inspect hop/ }).count(), 2);
@@ -392,6 +393,47 @@ test('path finder searches the full file graph and opens hop evidence', async t 
   await finder.getByRole('checkbox', { name: 'Include heuristic edges' }).uncheck();
   await finder.getByText('No path found in the analyzed graph.').waitFor();
   await finder.getByText('2 unresolved import or include sites at the endpoints.').waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('inferred file, call, mixed folder and impact edges are dotted', async t => {
+  const { page, errors } = await open(t);
+  const inferred = 'app/inferred.ts', direct = 'app/direct.ts', target = 'lib/target.ts';
+  const at = file => ({ file, startLine: 0, startColumn: 0, endLine: 0, endColumn: 8 });
+  await page.route('**/api/analyze', route => route.fulfill({ json: {
+    nodes: [inferred, direct, target].map(id => ({ id })),
+    edges: [{ from: inferred, to: target, kind: 'import', resolution: 'heuristic' },
+      { from: direct, to: target, kind: 'import', resolution: 'resolved' }],
+    functionGraph: {
+      coverage: 'complete', nodes: [{ id: 'caller', name: 'caller', file: inferred, declaration: at(inferred) },
+        { id: 'callee', name: 'callee', file: target, declaration: at(target) }],
+      edges: [{ id: 'call', caller: 'caller', callee: 'callee', kind: 'call', resolution: 'heuristic',
+        sites: [{ at: at(inferred), target: at(target) }] }],
+    },
+  } }));
+  const styles = () => page.locator('.graph-surface').evaluate(element => element._cyreg.cy.edges().map(edge => ({
+    line: edge.style('line-style'), id: edge.data('canonicalId'), weight: edge.data('weight'),
+  })));
+  await analyze(page, defaultRepo, true);
+  await arranged(page);
+  const [aggregate] = await styles();
+  assert.equal(aggregate.line, 'dotted');
+  assert.equal(aggregate.weight, 2);
+  await tapEdge(page, aggregate.id);
+  const inspector = page.getByRole('complementary', { name: 'Folder dependency inspector' });
+  await inspector.getByText(/1 resolved.*1 heuristic/i).waitFor();
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  await arranged(page);
+  assert.deepEqual((await styles()).map(edge => edge.line).sort(), ['dotted', 'solid']);
+  await search(page, target);
+  await page.getByRole('complementary', { name: 'File inspector' }).getByRole('button', { name: 'Impact', exact: true }).click();
+  await page.getByRole('complementary', { name: 'Impact' }).getByText('2 dependents in the analyzed graph.').waitFor();
+  await arranged(page);
+  assert.deepEqual((await styles()).map(edge => edge.line).sort(), ['dotted', 'solid']);
+  await page.getByRole('button', { name: 'Functions', exact: true }).click();
+  await search(page, 'callee', /^callee\(/);
+  await arranged(page);
+  assert.deepEqual((await styles()).map(edge => edge.line), ['dotted']);
   assert.deepEqual(errors, []);
 });
 

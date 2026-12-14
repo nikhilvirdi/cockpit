@@ -73,12 +73,12 @@ The file resolver tries explicit root aliases for an otherwise unresolved specif
 | Comparison with Madge 8.0.0 | Before | After |
 |---|---:|---:|
 | Reference pairs | 3,396 | 3,396 |
-| Cockpit pairs | 2,964 | 3,396 |
-| Shared pairs | 2,964 | 3,396 |
-| Madge only | 432 | 0 |
-| Cockpit only | 0 | 0 |
+| Resolved pairs shared with Madge | 2,964 (87.3%) | 2,964 (87.3%) |
+| Heuristic pairs shared with Madge | 0 | 432 |
+| Pairs only in Madge after both Cockpit resolutions | 432 | 0 |
+| Pairs only in Cockpit | 0 | 0 |
 
-All 432 recovered pairs are heuristic file edges. No disagreements remain under the original filter. Runtime-only agreement and compiler validation of inferred imports are outside this comparison. The six golden repositories retained their existing file, dependency, call, and reference counts.
+All 432 recovered pairs are heuristic file edges. Madge uses the same root aliases and does not independently verify them. The six golden repositories retained their existing file, dependency, call, and reference counts.
 
 ## Golden corpus coverage diagnosis
 

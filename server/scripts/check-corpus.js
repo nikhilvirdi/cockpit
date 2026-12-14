@@ -31,17 +31,29 @@ async function checkout({ repo, commit }, target) {
   assert.equal(await git('rev-parse', 'HEAD'), commit);
 }
 
-async function compareJavaScript(root, graph) {
-  const files = graph.nodes.filter(node => /\.[cm]?[jt]sx?$/.test(node.id)).map(node => node.id);
+async function compareJavaScript(root, graph, nest = false) {
+  const files = graph.nodes.filter(node => nest ? /^((packages|integration)\/).+\.tsx?$/.test(node.id) : /\.[cm]?[jt]sx?$/.test(node.id))
+    .map(node => node.id);
   const projectFiles = new Set(files);
+  const consumer = file => projectFiles.has(file) && (!nest || !file.endsWith('.spec.ts'));
   const config = await fs.stat(path.join(root, 'tsconfig.json')).catch(() => undefined);
   const reference = await madge(files.map(file => path.join(root, file)), {
     baseDir: root, fileExtensions: ['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts'],
     ...(config?.isFile() && { tsConfig: path.join(root, 'tsconfig.json') }),
   });
-  const peers = Object.entries(reference.obj()).flatMap(([from, targets]) =>
-    targets.map(toPosixPath).filter(to => projectFiles.has(to)).map(to => pair(toPosixPath(from), to)));
-  const cockpit = graph.edges.filter(edge => projectFiles.has(edge.from) && projectFiles.has(edge.to)).map(edge => pair(edge.from, edge.to));
+  const peers = Object.entries(reference.obj()).flatMap(([from, targets]) => consumer(toPosixPath(from))
+    ? targets.map(toPosixPath).filter(to => projectFiles.has(to)).map(to => pair(toPosixPath(from), to)) : []);
+  const selected = graph.edges.filter(edge => consumer(edge.from) && projectFiles.has(edge.to));
+  const cockpit = selected.map(edge => pair(edge.from, edge.to));
+  if (nest) {
+    const resolved = selected.filter(edge => edge.resolution === 'resolved').map(edge => pair(edge.from, edge.to));
+    const heuristic = selected.filter(edge => edge.resolution === 'heuristic').map(edge => pair(edge.from, edge.to));
+    const referencePairs = new Set(peers);
+    return { tool: 'Madge', reference: referencePairs.size, resolved: compare(resolved, peers, 'Madge'),
+      heuristic: { cockpit: new Set(heuristic).size, shared: new Set(heuristic.filter(edge => referencePairs.has(edge))).size,
+        cockpitOnly: [...new Set(heuristic.filter(edge => !referencePairs.has(edge)))].sort().map(JSON.parse) },
+      referenceOnly: compare(cockpit, peers, 'Madge').referenceOnly };
+  }
   return compare(cockpit, peers, 'Madge');
 }
 
@@ -99,6 +111,15 @@ function assertCoverage(rows, expected) {
 }
 
 async function main() {
+  if (process.argv[2] === '--nestjs') {
+    const root = path.resolve(process.argv[3]);
+    const { stdout } = await execute('git', ['rev-parse', 'HEAD'], { cwd: root });
+    assert.equal(stdout.trim(), 'f4ec6fd9ff3881a2d8cc724b1c99de6be27048d3');
+    process.chdir(root);
+    const graph = await analyzeWorkspace(root);
+    console.log(JSON.stringify(await compareJavaScript(root, graph, true)));
+    return;
+  }
   const image = validateImage(process.env.COCKPIT_ANALYZER_IMAGE);
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-corpus-'));
   const inspect = process.argv.includes('--inspect');
