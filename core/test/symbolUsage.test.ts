@@ -3,7 +3,7 @@ import * as assert from 'assert';
 import { Project } from 'ts-morph';
 import { buildDependencyGraph, analyzeDependencyGraph, traceSymbolUsages, type GraphEdge } from '../src';
 
-export function runSymbolUsageTests() {
+function runSymbolUsageTests() {
   const fixturePath = path.resolve(__dirname, 'fixtures/symbol-project');
   console.log(`Running symbol usage precision tests against: ${fixturePath}`);
 
@@ -34,7 +34,6 @@ export function runSymbolUsageTests() {
   assert.strictEqual(moduleUsage.usedInFile, 'src/consumer.ts');
   assert.strictEqual(moduleUsage.line, 5);
   assert.strictEqual(moduleUsage.typeOnly, false);
-  console.log('✓ Module top-level usage (<module>) verified');
 
   // 4. Validate Named Function usage: hashPassword at line 9 -> "handleLogin"
   const namedFnUsage = symbolUsage.find(
@@ -45,7 +44,6 @@ export function runSymbolUsageTests() {
   assert.strictEqual(namedFnUsage.usedInFile, 'src/consumer.ts');
   assert.strictEqual(namedFnUsage.line, 9);
   assert.strictEqual(namedFnUsage.typeOnly, false);
-  console.log('✓ Named function scope (handleLogin) verified');
 
   // 5. Validate Anonymous Arrow assigned to const: hashPassword at line 14 -> "handleAuth"
   const arrowUsage = symbolUsage.find(
@@ -56,7 +54,6 @@ export function runSymbolUsageTests() {
   assert.strictEqual(arrowUsage.usedInFile, 'src/consumer.ts');
   assert.strictEqual(arrowUsage.line, 14);
   assert.strictEqual(arrowUsage.typeOnly, false);
-  console.log('✓ Anonymous arrow assigned to const (handleAuth) verified');
 
   // 6. Validate import type usage inside a function: UserToken at line 18 -> "verifyUser", typeOnly: true
   const typeUsage = symbolUsage.find(
@@ -69,7 +66,6 @@ export function runSymbolUsageTests() {
   assert.strictEqual(typeUsage.typeOnly, true);
   assert.strictEqual(typeUsage.at?.file, 'src/consumer.ts');
   assert.strictEqual(typeUsage.declaration?.file, 'src/auth-utils.ts');
-  console.log('✓ Type-only usage (verifyUser, typeOnly: true) verified');
 
   // 7. Validate Class Method usage: hashPassword at line 25 -> "AuthService.login"
   const classMethodUsage = symbolUsage.find(
@@ -80,9 +76,7 @@ export function runSymbolUsageTests() {
   assert.strictEqual(classMethodUsage.usedInFile, 'src/consumer.ts');
   assert.strictEqual(classMethodUsage.line, 25);
   assert.strictEqual(classMethodUsage.typeOnly, false);
-  console.log('✓ Class method scope (AuthService.login) verified');
 
-  console.log('All symbol usage precision tests passed successfully! ✓\n');
 }
 
 runSymbolUsageTests();
