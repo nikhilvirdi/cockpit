@@ -2,7 +2,7 @@ name: Native verification
 
 on:
   schedule:
-    - cron: '17 2 * * *'
+    - cron: '47 20 * * *'
   workflow_dispatch:
 
 permissions:
