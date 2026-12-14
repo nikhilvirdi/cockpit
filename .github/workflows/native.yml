@@ -1,0 +1,75 @@
+name: Native verification
+
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      COCKPIT_EXTENDED_TESTS: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: server/analyzers
+          load: true
+          tags: cockpit-analyzer:ci
+          cache-from: type=gha,scope=cockpit-analyzer
+          cache-to: type=gha,scope=cockpit-analyzer,mode=max
+      - name: Configure analyzer fixtures
+        id: fixtures
+        shell: bash
+        run: |
+          docker build --build-arg ANALYZER_BASE=cockpit-analyzer:ci -f server/test/fixtures/timeout.Dockerfile -t cockpit-analyzer:fixture server/test/fixtures
+          analyzer="$(docker image inspect cockpit-analyzer:ci --format '{{.Id}}')"
+          fixture="$(docker image inspect cockpit-analyzer:fixture --format '{{.Id}}')"
+          {
+            echo "COCKPIT_ANALYZER_IMAGE=$analyzer"
+            echo "COCKPIT_TEST_ANALYZER_IMAGE=$analyzer"
+            echo "COCKPIT_TEST_TIMEOUT_IMAGE=$fixture"
+            echo "COCKPIT_TEST_DISCONNECT_IMAGE=$fixture"
+          } >> "$GITHUB_ENV"
+      - id: build
+        run: npm run build
+      - name: Check the repository corpus
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/native-results"
+          npm -w server run test:corpus 2>&1 | tee "$RUNNER_TEMP/native-results/corpus.log"
+      - name: Run native server tests
+        if: "!cancelled() && steps.fixtures.outcome == 'success' && steps.build.outcome == 'success'"
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/native-results"
+          COCKPIT_ANALYZER_IMAGE= npm -w server test 2>&1 | tee "$RUNNER_TEMP/native-results/server.log"
+      - id: chromium
+        run: npx playwright install --with-deps chromium
+        if: "!cancelled() && steps.build.outcome == 'success'"
+      - name: Run native Chromium tests
+        if: "!cancelled() && steps.fixtures.outcome == 'success' && steps.chromium.outcome == 'success'"
+        shell: bash
+        env:
+          COCKPIT_OVERVIEW_BENCHMARK: '1'
+        run: |
+          mkdir -p "$RUNNER_TEMP/native-results"
+          npm run test:browser 2>&1 | tee "$RUNNER_TEMP/native-results/chromium.log"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: native-verification
+          path: ${{ runner.temp }}/native-results
