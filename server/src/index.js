@@ -34,7 +34,7 @@ if (allowedOrigin) {
   if (!['http:', 'https:'].includes(origin.protocol) || origin.origin !== allowedOrigin) {
     throw new Error('CORS_ORIGIN must be a single HTTP or HTTPS origin.');
   }
-  app.use(cors({ origin: allowedOrigin }));
+  app.use(cors({ origin: (requestOrigin, done) => done(null, requestOrigin === allowedOrigin) }));
 }
 
 const limits = ingestionLimits();
@@ -235,9 +235,10 @@ app.use((error, _req, res, _next) => {
 async function startBackend() {
   const port = Number(process.env.PORT || 4000);
   const host = process.env.HOST || '127.0.0.1';
+  const requestTimeout = positiveLimit('REQUEST_TIMEOUT_MS', 60_000, 2 ** 31 - 1);
   const server = http.createServer({
-    headersTimeout: 15_000,
-    requestTimeout: positiveLimit('REQUEST_TIMEOUT_MS', 60_000, 2 ** 31 - 1),
+    headersTimeout: Math.min(15_000, requestTimeout),
+    requestTimeout,
     connectionsCheckingInterval: 1000,
   }, app);
   server.listen(port, host);
