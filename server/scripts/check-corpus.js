@@ -54,7 +54,7 @@ async function compareJavaScript(root, graph, nest = false) {
         cockpitOnly: [...new Set(heuristic.filter(edge => !referencePairs.has(edge)))].sort().map(JSON.parse) },
       referenceOnly: compare(cockpit, peers, 'Madge').referenceOnly };
   }
-  return compare(cockpit, peers, 'Madge');
+  return compareByResolution(selected.map(edge => [pair(edge.from, edge.to), edge.resolution]), peers, 'Madge');
 }
 
 async function compareGo(root, graph, image) {
@@ -73,8 +73,25 @@ async function compareGo(root, graph, image) {
   const nodes = new Map(graph.nodes.filter(node => node.kind === 'package').map(node => [node.id, node.name]));
   const peers = packages.flatMap(([from, , , imports]) => (imports ?? '').split(',').filter(to => names.has(to)).map(to => pair(from, to)));
   const cockpit = graph.edges.filter(edge => files.has(edge.from) && nodes.has(edge.to))
-    .map(edge => pair(files.get(edge.from), nodes.get(edge.to)));
-  return compare(cockpit, peers, 'go list -deps');
+    .map(edge => [pair(files.get(edge.from), nodes.get(edge.to)), edge.resolution]);
+  return compareByResolution(cockpit, peers, 'go list -deps');
+}
+
+function compareByResolution(edges, peers, tool) {
+  const resolved = new Set(edges.filter(([, resolution]) => resolution === 'resolved').map(([key]) => key));
+  const heuristic = edges.filter(([key, resolution]) => resolution === 'heuristic' && !resolved.has(key)).map(([key]) => key);
+  return {
+    all: compare(edges.map(([key]) => key), peers, tool),
+    resolved: compare(resolved, peers, tool),
+    heuristic: compare(heuristic, peers, tool),
+  };
+}
+
+function edgeCounts(edges) {
+  return {
+    resolved: edges.filter(edge => edge.resolution === 'resolved').length,
+    heuristic: edges.filter(edge => edge.resolution === 'heuristic').length,
+  };
 }
 
 function compare(left, right, tool) {
@@ -133,9 +150,13 @@ async function main() {
       graph.sourceExcerpts = await retainSourceExcerpts(root, graph, new AbortController().signal);
       const counts = { files: graph.nodes.filter(node => node.kind !== 'package').length, dependencies: graph.edges.length,
         calls: graph.functionGraph.edges.length };
-      const reference = ['javascript', 'typescript'].includes(entry.language) ? await compareJavaScript(root, graph)
+      const comparison = ['javascript', 'typescript'].includes(entry.language) ? await compareJavaScript(root, graph)
         : entry.language === 'go' ? await compareGo(root, graph, image) : undefined;
-      console.log(JSON.stringify({ repo: entry.repo, counts, reference, coverage: graph.languageCoverage }));
+      const reference = comparison?.all;
+      console.log(JSON.stringify({ repo: entry.repo, counts, fileEdges: edgeCounts(graph.edges),
+        callEdges: edgeCounts(graph.functionGraph.edges), reference,
+        referenceByResolution: comparison && { resolved: comparison.resolved, heuristic: comparison.heuristic },
+        coverage: graph.languageCoverage }));
       if (inspect) continue;
       try {
         assert.deepEqual(counts, entry.expected);
