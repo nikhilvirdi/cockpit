@@ -226,7 +226,7 @@ Where package nodes are involved, cycles get labeled at the right abstraction le
 
 ### Running the analysis
 
-Node.js and Express stay as a thin orchestration server. The native provider uses **`child_process.spawn`** with argument arrays and `shell: false` to run an operator-configured local Docker image pinned by digest or ID. It bounds stdout, stderr, runtime, and concurrent containers and removes the container when analysis is canceled. Native source parsing runs in the container, and core normalizes the response.
+Node.js and Express handle HTTP and tool orchestration. The native provider uses **`child_process.spawn`** with argument arrays and `shell: false` to run an operator-configured local Docker image pinned by digest or ID. It bounds stdout, stderr, runtime, and concurrent containers and removes the container when analysis is canceled. Native source parsing runs in the container, and core normalizes the response.
 
 Both backend commands can listen without Docker. For native development, `npm -w @cockpit/server run prepare:native` builds or reuses a local image by fingerprint. Set `COCKPIT_ANALYZER_IMAGE` to the printed image ID. Production native analysis uses a trusted local image provisioned and pinned by the operator.
 
@@ -234,17 +234,17 @@ The optional native health probe checks the Linux Docker engine and runs a bound
 
 ### API shape
 
-The existing ingestion entry points stay, with their execution semantics made consistent:
+The server exposes these API routes.
 
 - `POST /api/analyze` takes a GitHub repository URL.
 - `POST /api/analyze-upload` accepts the selected project ZIP.
 - `GET /api/health` reports HTTP liveness. `GET /api/health/native` reports native runtime readiness and returns `503` with a diagnostic code when unavailable.
 - Each route returns the graph in its original HTTP response, with optional `languageCoverage` entries containing a language, repository-relative root, analyzer, status, and diagnostics.
-- File edges can include a dependency kind and source ranges. Go package nodes carry a stable ID, package path, and language. The function graph retains its existing nodes, grouped call sites, unresolved calls, and coverage fields.
+- File edges can include a dependency kind and source ranges. Go package nodes carry a stable ID, package path, and language. The function graph contains nodes, grouped call sites, unresolved calls, and coverage fields.
 
 ### Resource limits and failures
 
-Uploads have compressed size, expanded size, and file-count caps. The native provider limits snapshot bytes, file count, time, memory, CPU, processes, and output. Missing prerequisites and invalid or failed analyzer results produce scoped diagnostics so successfully analyzed languages remain available.
+The backend defaults to loopback and same-origin access. HTTP has separate intake and analysis deadlines. Uploads have compressed size, expanded size, entry-count, path-depth and compression-ratio limits. The native provider limits snapshot bytes, file count, time, memory, CPU, processes, and output. Missing prerequisites and invalid or failed analyzer results produce scoped diagnostics so successfully analyzed languages remain available.
 
 ## Security and trust
 
@@ -254,13 +254,13 @@ A publicly reachable shared server can't enable build-capable indexing of untrus
 
 The host copies regular files into a private read-only mount, excluding Git metadata and symlinks. It hashes source bytes before analysis and checks the workspace again afterward. Core only accepts evidence at paths with matching host hashes. Containers run offline as an unprivileged user with resource limits. Java uses trusted classpath artifacts. Go disables package drivers, CGO, and downloads. Clang accepts a restricted set of compilation database options and omits plugins, response files and external include paths.
 
-Native languages discovered in the same workspace can run together. A single global queue bounds snapshot preparation and analyzer execution at two operations across requests. Canceled work leaves the queue or waits for its owned container and snapshot to be removed. The result order follows discovery. The analyzer memory, CPU, process, and wall-clock limits still apply to each active container.
+Native languages discovered in the same workspace can run together. A single global queue bounds snapshot preparation and analyzer execution at two operations across requests. Canceled work leaves the queue or waits for its owned container and snapshot to be removed. The result order follows discovery. Each active container has memory, CPU, process and wall-clock limits. The backend cancels in-flight analysis on shutdown. It checks for expired labeled containers at startup and periodically when native analysis is configured.
 
 Python extracts imports from the AST and resolves paths against the discovered modules and declared roots. Java uses the installed JDK parser with annotation processing disabled to index qualified declarations and imports, then uses JavaParser for semantic inspection. Both emit an initial structural record and complete per-file semantic checkpoints. The host accepts a capped prefix through the last complete record on an interruption and checks the same source hashes and locations as a complete analysis. Timeouts come from the host or bounded analyzer passes. Docker's OOM event provides evidence for labeling an external kill as memory exhaustion. A canceled request discards its output.
 
 Java wildcard imports use local identifier matches and carry heuristic provenance. A candidate in the importing module can resolve a duplicate qualified name when the module contains exactly one match. Python imports still carry heuristic provenance, including explicit re-export chains. Both adapters retain completed calls under their existing heuristic provenance. Go and Clang expose the same coverage fields using accepted file rows and verified units. Go also counts concrete targets among inspected call sites. Clang's unit counts cannot express all headers parsed through an include or changes in preprocessor context.
 
-ZIP traversal, archive bombs, symlink escape, Git URL option injection, unexpected credential use, and unbounded process spawning all get guarded against. All API input gets validated. Error messages and stored source excerpts get sanitized so they don't leak server paths, environment variables, credentials, or unrelated local data. Uploaded code is ephemeral and never used for model training or external indexing services; analyses stay local to the deployed server unless that policy is deliberately changed.
+The server validates input before invoking analysis tools. Public error responses use fixed messages and repository-relative diagnostics. Source excerpts can contain sensitive text from the submitted source. Cockpit limits excerpt length and renders excerpts as text. The backend removes its temporary workspaces after analysis, and a saved snapshot can retain the excerpts.
 
 ## Client and visualization
 

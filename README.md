@@ -105,14 +105,14 @@ Native analyzers share `ANALYZER_CONCURRENCY` slots across both analysis request
 
 ## Public repository corpus
 
-Set `COCKPIT_ANALYZER_IMAGE` to a pinned image for this checkout, run `npm -w core run build`, then run `npm -w @cockpit/server run test:corpus`. The check fetches the exact commits below, reports the graph and reference counts, and fails if an expected result drifts. The fixture preserves the original baseline separately from current expectations. File counts exclude package nodes. Dependency and call counts count distinct graph edges, including call edges with multiple sites. `-- --inspect` prints results without checking expectations.
+Set `COCKPIT_ANALYZER_IMAGE` to a pinned image for this checkout, run `npm -w core run build`, then run `npm -w @cockpit/server run test:corpus`. The check fetches the exact commits below, reports the graph and reference counts, and fails if an expected result drifts. File counts exclude package nodes. Dependency and call counts count distinct graph edges, including call edges with multiple sites. `-- --inspect` prints results without checking expectations.
 
-| Repository | Pinned commit | Baseline files / dependencies / calls | Reference agreement |
+| Repository | Pinned commit | Expected files / dependencies / calls | Reference agreement |
 |---|---|---|---|
 | sindresorhus/p-limit | `a8a6fbec4e0e866d6d779b10889bb4f5567e70eb` | 5 / 4 / 34 | Madge 3 shared of 4 Cockpit and 3 reference edges |
-| unjs/ufo | `f06c800d0c59f2a4a1b9ba65eb6cb61a84419be6` | 22 / 31 / 161 | Madge 31 shared of 31 on both sides |
+| unjs/ufo | `f06c800d0c59f2a4a1b9ba65eb6cb61a84419be6` | 7 / 17 / 99 | Madge 17 shared of 17 on both sides |
 | go-chi/chi | `7a71d40988a63728d8a700c0667325ed29fd3933` | 91 / 6 / 127 | `go list -deps` 1 shared project package pair of 1 on both sides |
-| pallets/itsdangerous | `672971d66a2ef9f85151e53283113f33d642dabd` | 15 / 36 / 38 | Count regression only |
+| pallets/itsdangerous | `672971d66a2ef9f85151e53283113f33d642dabd` | 15 / 37 / 38 | Count regression only |
 | stleary/JSON-java | `66163bfe4b14afbef54b4cc0512c7693b384aca1` | 86 / 235 / 1724 | Count regression only |
 | benhoyt/inih | `523093ea012a3591550a676f9d811557a1243ee0` | 14 / 13 / 22 | Count regression only |
 
@@ -139,6 +139,6 @@ Run commands at the repository root. The root [environment template](.env.exampl
 
 Workspace commands run with `npm run <script> -w <workspace>`.
 
-- `core`: `build` compiles the library, `test` runs fixtures, and `test:run` analyzes a supplied project path. Pass the path after `--` and use `--output` to save the graph.
+- `core`: `build` compiles the library, `test` runs fixtures, and `test:run` analyzes a supplied project path. Pass the path after `--` and use `--output` to save the graph. With no path, the command analyzes the core workspace.
 - `server`: `dev` calls `predev` to build core before startup, `start` serves existing build output, `prepare:native` builds or locates the development analyzer image, `test` runs server tests, and `test:corpus` checks pinned public repositories.
 - `client`: `dev` serves the frontend, `build` compiles and bundles it, `lint` runs Oxlint, `test` runs unit tests, `test:browser` runs browser integration tests, and `preview` serves the built frontend locally.
