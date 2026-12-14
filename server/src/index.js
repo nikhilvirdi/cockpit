@@ -34,6 +34,10 @@ if (allowedOrigin) {
   if (!['http:', 'https:'].includes(origin.protocol) || origin.origin !== allowedOrigin) {
     throw new Error('CORS_ORIGIN must be a single HTTP or HTTPS origin.');
   }
+  app.use((_req, res, next) => {
+    res.vary('Origin');
+    next();
+  });
   app.use(cors({ origin: (requestOrigin, done) => done(null, requestOrigin === allowedOrigin) }));
 }
 
@@ -117,11 +121,11 @@ function ingest(prefix, acquire) {
     const controller = new AbortController();
     const cancel = () => controller.abort();
     const timeout = new IngestionError(504, 'Analysis exceeded the time limit.');
-    const deadline = setTimeout(() => controller.abort(timeout), positiveLimit('ANALYSIS_TIMEOUT_MS', 300_000, 2 ** 31 - 1));
     analyses.add(controller);
     res.once('close', cancel);
-    let events, target, analysisDir, graph, failure;
+    let deadline, events, target, analysisDir, graph, failure;
     try {
+      deadline = setTimeout(() => controller.abort(timeout), positiveLimit('ANALYSIS_TIMEOUT_MS', 300_000, 2 ** 31 - 1));
       events = analysisEvents(req, res);
       events?.stage('acquire');
       const workspace = async () => (target = await fs.mkdtemp(path.join(os.tmpdir(), prefix)));
@@ -236,6 +240,7 @@ async function startBackend() {
   const port = Number(process.env.PORT || 4000);
   const host = process.env.HOST || '127.0.0.1';
   const requestTimeout = positiveLimit('REQUEST_TIMEOUT_MS', 60_000, 2 ** 31 - 1);
+  positiveLimit('ANALYSIS_TIMEOUT_MS', 300_000, 2 ** 31 - 1);
   const server = http.createServer({
     headersTimeout: Math.min(15_000, requestTimeout),
     requestTimeout,
@@ -246,9 +251,18 @@ async function startBackend() {
   const address = server.address();
   const displayHost = address.family === 'IPv6' ? `[${address.address}]` : address.address;
   console.log(`Cockpit backend listening on http://${displayHost}:${address.port}.`);
-  void removeExpiredAnalyzers().catch(error => {
-    if (process.env.COCKPIT_ANALYZER_IMAGE) console.error('Could not check for expired analyzer containers.', error.code ?? error.name);
-  });
+  let sweepTimer;
+  async function sweepExpiredAnalyzers() {
+    try {
+      await removeExpiredAnalyzers();
+    } catch (error) {
+      if (process.env.COCKPIT_ANALYZER_IMAGE) console.error('Could not check for expired analyzer containers.', error.code ?? error.name);
+    }
+    if (server.listening && process.env.COCKPIT_ANALYZER_IMAGE) {
+      sweepTimer = setTimeout(sweepExpiredAnalyzers, 60_000).unref();
+    }
+  }
+  void sweepExpiredAnalyzers();
   function stop() {
     shutdownController.abort();
     for (const controller of analyses) controller.abort();
@@ -258,6 +272,7 @@ async function startBackend() {
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   server.once('close', () => {
+    clearTimeout(sweepTimer);
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
   });

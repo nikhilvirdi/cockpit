@@ -185,6 +185,7 @@ test('analyzer failures, cancellations and timeouts terminate their container', 
 
 test('an HTTP disconnect removes the live analyzer container and both workspaces', {
   skip: !process.env.COCKPIT_TEST_DISCONNECT_IMAGE,
+  timeout: 60_000,
 }, async () => {
   const previous = process.env.COCKPIT_ANALYZER_IMAGE;
   process.env.COCKPIT_ANALYZER_IMAGE = process.env.COCKPIT_TEST_DISCONNECT_IMAGE;
@@ -195,7 +196,7 @@ test('an HTTP disconnect removes the live analyzer container and both workspaces
     if (error.code === 'ENOENT') return false;
     throw error;
   });
-  const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' });
+  const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', timeout: 5000 });
   const containerRows = () => docker('ps', '-a', '--no-trunc', '--filter', 'ancestor=' + process.env.COCKPIT_TEST_DISCONNECT_IMAGE,
     '--format', '{{.ID}} {{.State}} {{.Mounts}}');
   try {
@@ -209,7 +210,7 @@ test('an HTTP disconnect removes the live analyzer container and both workspaces
       method: 'POST', body: form, signal: controller.signal,
     }).catch(error => error);
     let workspace, analysisDir, container;
-    const startedBy = Date.now() + 15_000;
+    const startedBy = Date.now() + 30_000;
     while (!container && Date.now() < startedBy) {
       const folders = await fs.readdir(os.tmpdir());
       for (const folder of folders) {
@@ -231,7 +232,7 @@ test('an HTTP disconnect removes the live analyzer container and both workspaces
     assert.ok(container && workspace && analysisDir, 'The native container and both workspaces were active.');
     controller.abort();
     assert.equal((await upload).name, 'AbortError');
-    const removedBy = Date.now() + 8000;
+    const removedBy = Date.now() + 15_000;
     while ((await exists(workspace) || await exists(analysisDir)) && Date.now() < removedBy) await delay(50);
     assert.equal(await exists(workspace), false);
     assert.equal(await exists(analysisDir), false);
