@@ -5,12 +5,23 @@ import { gzipSync } from 'node:zlib';
 import { version } from '../../package.json';
 import { compactGraphJson, expandCompactGraph } from '../../core/src/compactGraph';
 import { readGraph } from '../src/graphData';
+import { githubEvidenceLink } from '../src/githubEvidence';
 import { MAX_SNAPSHOT_BYTES, parseSnapshot, readSnapshotFile, readSnapshotResponse, serializeSnapshot } from '../src/snapshot';
 import type { SnapshotView } from '../src/snapshot';
 
 const golden = readFileSync(new URL('./fixtures/snapshot-v1.0.json', import.meta.url), 'utf8');
 const created = new Date('2026-12-13T00:00:00.000Z');
 const site = { file: 'app/main.ts', startLine: 0, startColumn: 0, endLine: 0, endColumn: 31 };
+
+test('GitHub evidence links require a GitHub revision and encode the source path', () => {
+  const revision = 'a'.repeat(40);
+  const source = 'https://github.com/example/project';
+  assert.equal(githubEvidenceLink(source, revision, { ...site, file: 'app/main file.ts' }),
+    `${source}/blob/${revision}/app/main%20file.ts#L1`);
+  assert.equal(githubEvidenceLink('https://example.test/example/project', revision, site), undefined);
+  assert.equal(githubEvidenceLink(source, 'main', site), undefined);
+  assert.equal(githubEvidenceLink(source, revision, { ...site, file: '../main.ts' }), undefined);
+});
 
 test('reads the checked-in snapshot from an older minor version', async () => {
   const snapshot = await readSnapshotFile(new Blob([golden]));

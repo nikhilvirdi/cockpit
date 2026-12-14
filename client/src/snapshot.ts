@@ -1,6 +1,7 @@
 import { version } from '../../package.json';
 import { compactGraphJson, expandCompactGraph } from '../../core/src/compactGraph';
 import { readGraph } from './graphData';
+import { githubRevision } from './githubEvidence';
 import type { GraphData, View } from './types';
 
 export const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
@@ -76,10 +77,9 @@ function checkJsonShape(value: unknown) {
 function readSource(value: unknown): SnapshotSource {
   if (record(value)) {
     if (value.kind === 'upload' && folderName(value.folder)) return { kind: 'upload', folder: value.folder };
-    if (value.kind === 'github' && typeof value.url === 'string' && typeof value.commit === 'string'
-      && /^https:\/\/github\.com\/[a-z\d_][\w.-]*\/[a-z\d_][\w.-]*$/i.test(value.url)
-      && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value.commit)) {
-      return { kind: 'github', url: value.url, commit: value.commit };
+    if (value.kind === 'github') {
+      const revision = githubRevision(value.url, value.commit);
+      if (revision) return { kind: 'github', ...revision };
     }
   }
   return invalid('The source must name a GitHub revision or a local folder.');

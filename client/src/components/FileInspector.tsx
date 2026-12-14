@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import type { FunctionGraph, GraphData, Selection, SourceRange, View } from '../types';
 import { sourceRangeKey } from '../../../core/src/types';
+import { githubEvidenceLink } from '../githubEvidence';
 import { languageName, location, resolutionCounts, resolutionLabel } from '../graphView';
 import type { GraphIndex, ViewEdge, ViewNode } from '../graphView';
 import type { Theme } from '../theme';
@@ -41,21 +42,12 @@ function Location({ range, evidence }: { range?: SourceRange; evidence?: SourceE
   const loc = location(range);
   const excerpt = range && evidence?.sourceExcerpts?.[sourceRangeKey(range)];
   const source = evidence?.source;
-  let permalink: string | undefined;
-  if (range && source?.kind === 'github') {
-    const parts = range.file.split('/');
-    if (parts.every(part => part && part !== '.' && part !== '..' && !part.includes('\\'))) {
-      const start = range.startLine + 1;
-      const end = Math.max(start, range.endLine + Number(range.endColumn > 0));
-      const lines = start === end ? `L${start}` : `L${start}-L${end}`;
-      permalink = `${source.url}/blob/${source.commit}/${parts.map(encodeURIComponent).join('/')}#${lines}`;
-    }
-  }
+  const permalink = range && source?.kind === 'github' ? githubEvidenceLink(source.url, source.commit, range) : undefined;
   return (
     <>
       <code className="source-location">{loc}</code>
       {range && <CopyButton text={loc} title="Copy location" />}
-      {permalink && <a className="source-permalink" href={permalink} target="_blank" rel="noreferrer">Open on GitHub</a>}
+      {permalink && <a className="source-permalink" href={permalink} target="_blank" rel="noopener noreferrer">Open on GitHub</a>}
       {excerpt && range && evidence && <SourceExcerpt code={excerpt} file={range.file} theme={evidence.theme}
         analyzedLanguage={evidence.files.get(range.file)?.language} />}
     </>
