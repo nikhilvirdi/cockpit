@@ -70,6 +70,82 @@ test('rejects malformed, unsafe, incompatible, and oversized snapshots', async (
   await assert.rejects(readSnapshotFile(new Blob([new Uint8Array([0xff])])), /UTF-8/);
 });
 
+test('rejects reserved object keys at every envelope depth without changing the prototype', () => {
+  const prototype = Object.getOwnPropertyDescriptors(Object.prototype);
+  for (const key of ['__proto__', 'constructor', 'prototype']) {
+    for (const location of ['envelope', 'source', 'edge', 'view', 'compact']) {
+      const value = JSON.parse(golden);
+      value.viewState = { expandedFolders: [], mode: 'files' };
+      if (location === 'compact') {
+        value.schemaVersion.minor = 2;
+        value.graph = JSON.parse(compactGraphJson(value.graph));
+      }
+      const host = location === 'source' ? value.source : location === 'edge' ? value.graph.edges[0]
+        : location === 'view' ? value.viewState : location === 'compact' ? value.graph.data.nodes[0] : value;
+      Object.defineProperty(host, key, { enumerable: true, value: { cockpitPolluted: true } });
+      assert.throws(() => parseSnapshot(JSON.stringify(value)), /reserved object key/);
+    }
+  }
+  assert.deepEqual(Object.getOwnPropertyDescriptors(Object.prototype), prototype);
+});
+
+test('rejects repeated file and call identities and invalid function endpoints', () => {
+  for (const table of ['nodes', 'edges']) {
+    const value = JSON.parse(golden);
+    value.graph[table].push(value.graph[table][0]);
+    assert.throws(() => parseSnapshot(JSON.stringify(value)), /duplicate/i);
+  }
+  const graph = readGraph({ ...parseSnapshot(golden).graph, functionGraph: {
+    coverage: 'complete', nodes: [{ id: 'function', name: 'function', file: site.file, declaration: site }],
+    edges: [{ id: 'call', kind: 'call', caller: 'function', callee: 'function', resolution: 'resolved', sites: [{ at: site, target: site }] }],
+  } });
+  const source = serializeSnapshot(graph, 'sample');
+  for (const table of ['nodes', 'edges']) {
+    const value = JSON.parse(source);
+    value.graph.functionGraph[table].push(value.graph.functionGraph[table][0]);
+    assert.throws(() => parseSnapshot(JSON.stringify(value)), /duplicate/i);
+  }
+  const value = JSON.parse(source);
+  value.graph.functionGraph.edges[0].callee = 'missing';
+  assert.throws(() => parseSnapshot(JSON.stringify(value)), /missing node|invalid nodes, edges/);
+});
+
+test('rejects oversized tables and deeply nested view state before normalization', () => {
+  const value = JSON.parse(golden);
+  value.viewState = { mode: 'files', expandedFolders: [] };
+  let child = value.viewState;
+  for (let i = 0; i < 32; i++) child = child.nested = {};
+  assert.throws(() => parseSnapshot(JSON.stringify(value)), /nested too deeply/);
+  delete value.viewState;
+  const contexts = [value.graph, { data: value.graph }];
+  for (const context of contexts) {
+    value.graph.nodes = Array.from({ length: 200_001 }, () => 0);
+    const text = context === value.graph ? JSON.stringify(value) : JSON.stringify({ ...value,
+      schemaVersion: { major: 1, minor: 2 }, graph: { encoding: 1, strings: [], ...context } });
+    assert.ok(text.length < MAX_SNAPSHOT_BYTES);
+    const start = performance.now();
+    assert.throws(() => parseSnapshot(text), /array.*limit/i);
+    assert.ok(performance.now() - start < 1000, 'Oversized table should be rejected before graph expansion');
+  }
+});
+
+test('rejects the wrong type in each field of the snapshot fixture', () => {
+  const original = JSON.parse(golden);
+  original.viewState = { mode: 'files', focusedNode: 'app/main.ts', expandedFolders: ['app'] };
+  original.credits = { attribution: 'Fixture author', license: 'MIT', notice: 'Fixture notice' };
+  function check(value: object, path: string[]) {
+    for (const [key, entry] of Object.entries(value)) {
+      const location = [...path, key];
+      const changed = structuredClone(original);
+      const container = path.reduce((record, field) => record[field], changed);
+      container[key] = null;
+      assert.throws(() => parseSnapshot(JSON.stringify(changed)), /Invalid Cockpit snapshot/, location.join('.'));
+      if (entry !== null && typeof entry === 'object') check(entry, location);
+    }
+  }
+  check(original, []);
+});
+
 test('reads gzip snapshots and keeps source credits when sharing a copy', async () => {
   const original = parseSnapshot(golden);
   const credits = { attribution: 'Fixture author', license: 'MIT', notice: 'Fixture license notice ' + String.fromCodePoint(0x2014, 0x1f680) };
@@ -80,6 +156,13 @@ test('reads gzip snapshots and keeps source credits when sharing a copy', async 
   assert.equal(serializeSnapshot(restored.graph, 'example', restored.viewState, created, restored.credits), data);
   const oversized = gzipSync(Buffer.alloc(MAX_SNAPSHOT_BYTES + 1, 32));
   await assert.rejects(readSnapshotResponse(new Response(oversized), true), /32 MiB/);
+  let canceled = false;
+  const openStream = new ReadableStream<Uint8Array<ArrayBuffer>>({
+    start(controller) { controller.enqueue(Uint8Array.from(oversized)); },
+    cancel() { canceled = true; },
+  });
+  await assert.rejects(readSnapshotResponse(new Response(openStream), true), /32 MiB/);
+  assert.ok(canceled);
 });
 
 test('compact snapshots preserve evidence and reject hostile references', () => {

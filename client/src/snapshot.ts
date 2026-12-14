@@ -5,6 +5,10 @@ import type { GraphData, View } from './types';
 
 export const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
 const EXCERPT_BYTES = 512 * 1024;
+const MAX_ARRAY_LENGTH = 200_000;
+const MAX_JSON_DEPTH = 24;
+const MAX_JSON_VALUES = 6_000_000;
+const reservedKeys = new Set(['__proto__', 'constructor', 'prototype']);
 const schemaVersion = { major: 1, minor: 2 };
 const utf8 = new TextEncoder();
 
@@ -51,6 +55,24 @@ function invalid(detail: string): never {
   throw new Error(`Invalid Cockpit snapshot. ${detail}`);
 }
 
+function checkJsonShape(value: unknown) {
+  let remaining = MAX_JSON_VALUES;
+  function visit(item: unknown, depth: number) {
+    if (--remaining < 0) invalid('The graph exceeds the total value limit.');
+    if (depth > MAX_JSON_DEPTH) invalid('The data is nested too deeply.');
+    if (Array.isArray(item)) {
+      if (item.length > MAX_ARRAY_LENGTH) invalid('An array exceeds the 200,000-entry limit.');
+      for (const child of item) visit(child, depth + 1);
+    } else if (record(item)) {
+      for (const key of Object.keys(item)) {
+        if (reservedKeys.has(key)) invalid(`The file contains the reserved object key ${key}.`);
+        visit(item[key], depth + 1);
+      }
+    }
+  }
+  visit(value, 0);
+}
+
 function readSource(value: unknown): SnapshotSource {
   if (record(value)) {
     if (value.kind === 'upload' && folderName(value.folder)) return { kind: 'upload', folder: value.folder };
@@ -88,6 +110,24 @@ function matchesGraph(value: unknown, normalized: unknown): boolean {
 
 function readSnapshotGraph(value: unknown): GraphData {
   if (!record(value) || Object.hasOwn(value, 'source')) return invalid('The graph is missing or malformed.');
+  function checkIdentities(table: unknown, key: (row: Record<string, unknown>) => string | undefined, label: string) {
+    if (!Array.isArray(table)) return;
+    const seen = new Set<string>();
+    for (const row of table) {
+      const id = record(row) ? key(row) : undefined;
+      if (id === undefined) continue;
+      if (seen.has(id)) invalid(`The graph contains a duplicate ${label}.`);
+      seen.add(id);
+    }
+  }
+  const id = (row: Record<string, unknown>) => typeof row.id === 'string' ? row.id : undefined;
+  checkIdentities(value.nodes, id, 'file node ID');
+  checkIdentities(value.edges, row => typeof row.from === 'string' && typeof row.to === 'string'
+    ? JSON.stringify([row.from, row.to, row.kind]) : undefined, 'file edge');
+  if (record(value.functionGraph)) {
+    checkIdentities(value.functionGraph.nodes, id, 'callable node ID');
+    checkIdentities(value.functionGraph.edges, id, 'call edge ID');
+  }
   let graph: GraphData;
   try { graph = readGraph(value); }
   catch { return invalid('The graph is missing or malformed.'); }
@@ -117,7 +157,8 @@ function readSnapshotGraph(value: unknown): GraphData {
 function readView(value: unknown, graph: GraphData): SnapshotView | undefined {
   if (value === undefined) return;
   if (!record(value) || value.mode !== 'overview' && value.mode !== 'files' && value.mode !== 'functions'
-    || !Array.isArray(value.expandedFolders) || value.expandedFolders.length > 5000 || !value.expandedFolders.every(pathName)) {
+    || !Array.isArray(value.expandedFolders) || value.expandedFolders.length > 5000 || !value.expandedFolders.every(pathName)
+    || Object.keys(value).some(key => key !== 'mode' && key !== 'focusedNode' && key !== 'expandedFolders')) {
     return invalid('The saved view is malformed.');
   }
   const { mode, focusedNode, expandedFolders } = value;
@@ -154,6 +195,7 @@ export function parseSnapshot(text: string): LoadedSnapshot {
     throw new Error(`Snapshot major version ${value.schemaVersion.major} is unsupported. This Cockpit reads major version ${schemaVersion.major}.`);
   }
   if (value.schemaVersion.minor > schemaVersion.minor) throw new Error('This snapshot requires a newer version of Cockpit.');
+  checkJsonShape(value);
   const { createdAt, cockpitVersion } = value;
   if (typeof cockpitVersion !== 'string' || !/^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.test(cockpitVersion)
     || typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt)) || new Date(createdAt).toISOString() !== createdAt) {
@@ -179,16 +221,17 @@ export async function readSnapshotResponse(response: Response, gzip: boolean): P
   if (!response.ok || !response.body) throw new Error('The example snapshot could not be downloaded.');
   checkSize(Number(response.headers.get('content-length')));
   let received = 0;
-  const transfer = response.body.pipeThrough(new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+  const transfer = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
     transform(bytes, controller) {
       received += bytes.length;
       checkSize(received);
       controller.enqueue(bytes);
     },
-  }));
+  });
+  const transferred = response.body.pipeTo(transfer.writable).catch(() => {});
   // Fetch already decodes HTTP content encodings. The gallery normally serves gzip files as bytes.
   const needsDecompression = gzip && response.headers.get('content-encoding') !== 'gzip';
-  const reader = (needsDecompression ? transfer.pipeThrough(new DecompressionStream('gzip')) : transfer).getReader();
+  const reader = (needsDecompression ? transfer.readable.pipeThrough(new DecompressionStream('gzip')) : transfer.readable).getReader();
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let text = '';
   let expanded = 0;
@@ -203,6 +246,7 @@ export async function readSnapshotResponse(response: Response, gzip: boolean): P
     text += decoder.decode();
   } finally {
     await reader.cancel().catch(() => {});
+    await transferred;
     reader.releaseLock();
   }
   return parseSnapshot(text);

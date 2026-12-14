@@ -499,6 +499,8 @@ test('impact follows incoming call edges in Functions view', async t => {
 test('snapshot export restores the graph and view with the analysis API disconnected', async t => {
   const { page, errors } = await open(t);
   const golden = JSON.parse(readFileSync(new URL('./fixtures/snapshot-v1.0.json', import.meta.url), 'utf8'));
+  const sample = '<img src=x onerror="alert(1)"><script>window.snapshotScriptRan = true</script>';
+  golden.graph.sourceExcerpts['["app/main.ts",0,0,0,31]'] = sample;
   await page.route('**/api/analyze', route => route.fulfill({ json: { ...golden.graph, source: golden.source } }));
   await analyze(page, 'https://github.com/cockpit-test/example', true);
   await search(page, 'app/main.ts');
@@ -529,13 +531,19 @@ test('snapshot export restores the graph and view with the analysis API disconne
   await page.getByRole('button', { name: 'Overview', pressed: true }).waitFor();
   await page.getByRole('button', { name: 'Inspect dependency to lib/leaf.ts' }).click();
   const excerpt = page.locator('.source-excerpt');
-  await excerpt.getByText('<img src=x onerror="alert(1)">', { exact: true }).waitFor();
-  assert.equal(await excerpt.locator('img').count(), 0);
+  await excerpt.filter({ hasText: sample }).waitFor();
+  assert.equal(await excerpt.locator('img, script').count(), 0);
+  assert.equal(await page.evaluate(() => window.snapshotScriptRan), undefined);
   const permalink = await page.getByRole('link', { name: 'Open on GitHub' }).first().getAttribute('href');
   assert.match(permalink, new RegExp(golden.source.commit));
   await importFile(Buffer.from(JSON.stringify({ ...saved, schemaVersion: { major: 99, minor: 0 } })));
   await page.getByRole('alert').getByText(/major version 99 is unsupported/).waitFor();
   await page.getByText(/Loaded from a snapshot/).waitFor();
+  const rejected = JSON.parse(bytes.toString());
+  rejected.graph.edges.push(rejected.graph.edges[0]);
+  await importFile(Buffer.from(JSON.stringify(rejected)));
+  await page.getByRole('alert').getByText(/duplicate file edge/).waitFor();
+  assert.ok(await excerpt.filter({ hasText: sample }).isVisible());
   assert.equal(requests, 0);
   assert.deepEqual(errors, []);
 });
