@@ -10,6 +10,7 @@ const fixtureUrl = 'https://github.com/cockpit-test/native-fixture.git';
 const fixtureCommit = '9876543210abcdef9876543210abcdef98765432';
 const blockedUrl = 'https://github.com/cockpit-test/waiting.git';
 let reportBlocked;
+const extended = process.env.COCKPIT_EXTENDED_TESTS === '1';
 // Keep the mixed fixture deterministic while using the real Git path for public URL failures.
 require.cache[require.resolve('../src/repository')].exports = { ...acquisition, cloneRepository: async (url, target, options) => {
   if (url === fixtureUrl) {
@@ -88,13 +89,14 @@ async function runTests() {
     assert.strictEqual(malformedJson.status, 400);
     assert.deepStrictEqual(await malformedJson.json(), { error: 'Invalid JSON request body.' });
 
-    // 4. Non-existent GitHub repository (422)
-    const notFoundRes = await fetch(`${baseUrl}/api/analyze`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ repoUrl: 'https://github.com/nonexistent-owner-abc1234/nonexistent-repo-xyz987' })
-    });
-    assert.strictEqual(notFoundRes.status, 422, 'Non-existent repo should return 422');
+    if (extended) {
+      const notFoundRes = await fetch(`${baseUrl}/api/analyze`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ repoUrl: 'https://github.com/nonexistent-owner-abc1234/nonexistent-repo-xyz987' })
+      });
+      assert.strictEqual(notFoundRes.status, 422, 'Non-existent repo should return 422');
+    }
 
     // 5. Upload endpoint: reject missing file
     const noFileRes = await fetch(`${baseUrl}/api/analyze-upload`, {
@@ -324,7 +326,7 @@ async function runTests() {
     assert.deepStrictEqual(checkoutGraph.source, {
       kind: 'github', url: 'https://github.com/cockpit-test/native-fixture', commit: fixtureCommit,
     });
-    if (process.env.COCKPIT_TEST_ANALYZER_IMAGE) {
+    if (extended && process.env.COCKPIT_TEST_ANALYZER_IMAGE) {
       const previous = process.env.COCKPIT_ANALYZER_IMAGE;
       process.env.COCKPIT_ANALYZER_IMAGE = process.env.COCKPIT_TEST_ANALYZER_IMAGE;
       try {

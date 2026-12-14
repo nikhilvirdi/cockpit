@@ -18,6 +18,8 @@ const cycles = fileURLToPath(new URL('../../core/test/fixtures/analysis-project/
 const mixed = fileURLToPath(new URL('../../core/test/fixtures/multilang/', import.meta.url));
 const medium = JSON.parse(readFileSync(new URL('./large-graph.json', import.meta.url), 'utf8'));
 const defaultRepo = 'https://github.com/jonschlinkert/is-number';
+const extended = process.env.COCKPIT_EXTENDED_TESTS === '1';
+const native = extended && !!process.env.COCKPIT_ANALYZER_IMAGE;
 const analysisResponseTimeout = 30_000;
 let server, browser, url;
 
@@ -27,7 +29,7 @@ before(async () => {
     const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
   });
   url = 'http://127.0.0.1:' + server.address().port;
-  if (process.env.COCKPIT_ANALYZER_IMAGE) {
+  if (native) {
     const ready = await fetch(`${url}/api/health/native`);
     assert.equal(ready.status, 200, await ready.clone().text());
   }
@@ -283,7 +285,7 @@ test('the overview groups root files and packages before using a ranked list', a
 });
 
 test('measure the pinned and synthetic directory layouts', {
-  skip: !process.env.COCKPIT_OVERVIEW_BENCHMARK,
+  skip: !extended || !native || !process.env.COCKPIT_OVERVIEW_BENCHMARK,
   timeout: 120_000,
 }, async t => {
   const corpus = require('../../server/test/corpus.json');
@@ -893,7 +895,7 @@ test('folder upload reports skipped directories and unsupported files', async t 
   assert.deepEqual(errors, []);
 });
 
-test('folder upload uses a nested compile database and shows its context', { skip: !process.env.COCKPIT_ANALYZER_IMAGE }, async t => {
+test('folder upload uses a nested compile database and shows its context', { skip: !native }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'cockpit-compile-context-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'build', 'debug'), { recursive: true });
@@ -918,7 +920,7 @@ test('folder upload uses a nested compile database and shows its context', { ski
   assert.deepEqual(errors, []);
 });
 
-test('production C++ highlighting loads the compressed grammar on demand', { skip: !process.env.COCKPIT_ANALYZER_IMAGE }, async t => {
+test('production C++ highlighting loads the compressed grammar on demand', { skip: !native }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'cockpit-cpp-highlighting-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await writeFile(join(root, 'main.cpp'), '#include "metrics.hpp"\nint main() { return readValue(); }\n');
@@ -1013,7 +1015,7 @@ test('mixed-language local upload reports missing analyzer or shows native depen
   await page.getByText(/of \d+ files verified/).first().waitFor();
   await page.locator('.coverage .evidence-list li').filter({ hasText: 'Go ·' }).getByText('Stable', { exact: true }).waitFor();
   await page.locator('.coverage .evidence-list li').filter({ hasText: 'C++ ·' }).getByText('Experimental', { exact: true }).waitFor();
-  if (process.env.COCKPIT_ANALYZER_IMAGE) {
+  if (native) {
     assert.ok(data.edges.some(edge => edge.from === 'go/main.go' && edge.kind === 'package' && edge.resolution === 'resolved'));
     assert.ok(data.edges.some(edge => edge.from === 'java/src/app/Runner.java' && edge.kind === 'import'));
     const { edges } = await canvasState(page);
@@ -1129,7 +1131,7 @@ test('explicit expansion adds the next caller and callee level', async t => {
   assert.deepEqual(errors, []);
 });
 
-test('public GitHub ingestion returns both graphs', { skip: !process.env.COCKPIT_LIVE_GITHUB }, async t => {
+test('public GitHub ingestion returns both graphs', { skip: !extended || !process.env.COCKPIT_LIVE_GITHUB }, async t => {
   const { page, errors } = await open(t);
   const response = await analyze(page);
   assert.equal(response.status(), 200);

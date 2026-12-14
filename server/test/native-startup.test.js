@@ -158,7 +158,7 @@ test('both entry points serve TypeScript without Docker and report native failur
 });
 
 test('an explicit native health check still verifies a configured production image', {
-  skip: !process.env.COCKPIT_TEST_ANALYZER_IMAGE
+  skip: process.env.COCKPIT_EXTENDED_TESTS !== '1' || !process.env.COCKPIT_TEST_ANALYZER_IMAGE
 }, async () => {
   await withBackend('index.js', { ...process.env, NODE_ENV: 'production', COCKPIT_ANALYZER_IMAGE: process.env.COCKPIT_TEST_ANALYZER_IMAGE },
     async origin => assert.deepEqual(await (await fetch(`${origin}/api/health/native`)).json(), { status: 'ready' }));

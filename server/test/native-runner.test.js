@@ -12,6 +12,7 @@ const AdmZip = require('adm-zip');
 const { nativeProvider, runAnalyzerContainer, removeExpiredAnalyzers } = require('../src/native-runner');
 const { analyzeJavaScript } = require('../src/javascript-analysis');
 const { validateImage } = require('../src/docker-runtime');
+const extended = process.env.COCKPIT_EXTENDED_TESTS === '1';
 
 test('container cleanup removes only labeled analyzers past their expiry', async () => {
   const calls = [];
@@ -28,7 +29,7 @@ test('container cleanup removes only labeled analyzers past their expiry', async
 });
 
 test('native coverage distinguishes unresolved symbols from verified source', {
-  skip: !process.env.COCKPIT_TEST_ANALYZER_IMAGE
+  skip: !extended || !process.env.COCKPIT_TEST_ANALYZER_IMAGE
 }, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-coverage-test-'));
   const fixtures = {
@@ -131,7 +132,7 @@ test('isolated provider is opt-in and reports invalid configuration, missing Doc
 
 
 test('analyzer failures, cancellations and timeouts terminate their container', {
-  skip: !process.env.COCKPIT_TEST_TIMEOUT_IMAGE
+  skip: !extended || !process.env.COCKPIT_TEST_TIMEOUT_IMAGE
 }, async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-runner-test-'));
   const mode = path.join(root, 'mode');
@@ -185,7 +186,7 @@ test('analyzer failures, cancellations and timeouts terminate their container', 
 });
 
 test('an HTTP disconnect removes the live analyzer container and both workspaces', {
-  skip: !process.env.COCKPIT_TEST_DISCONNECT_IMAGE,
+  skip: !extended || !process.env.COCKPIT_TEST_DISCONNECT_IMAGE,
   timeout: 60_000,
 }, async () => {
   const previous = process.env.COCKPIT_ANALYZER_IMAGE;
@@ -249,7 +250,7 @@ test('an HTTP disconnect removes the live analyzer container and both workspaces
 });
 
 test('native entry points require explicit program declarations', {
-  skip: !process.env.COCKPIT_TEST_ANALYZER_IMAGE,
+  skip: !extended || !process.env.COCKPIT_TEST_ANALYZER_IMAGE,
 }, async t => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-entry-test-'));
   t.after(() => fs.rm(temp, { recursive: true, force: true }));
@@ -290,7 +291,7 @@ test('native entry points require explicit program declarations', {
 });
 
 test('Go resolves a nested module using its actual local replacement', {
-  skip: !process.env.COCKPIT_TEST_ANALYZER_IMAGE
+  skip: !extended || !process.env.COCKPIT_TEST_ANALYZER_IMAGE
 }, async () => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-go-test-'));
   const previous = process.env.COCKPIT_ANALYZER_IMAGE;
@@ -337,7 +338,7 @@ test('Go resolves a nested module using its actual local replacement', {
 });
 
 test('native analyzers preserve evidence across source layouts and compile contexts', {
-  skip: !process.env.COCKPIT_TEST_ANALYZER_IMAGE
+  skip: !extended || !process.env.COCKPIT_TEST_ANALYZER_IMAGE
 }, async () => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-analysis-test-'));
   const output = path.join(temp, 'output');
