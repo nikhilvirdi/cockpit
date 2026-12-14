@@ -1,4 +1,5 @@
 import { gzipSync } from 'node:zlib'
+import { readFileSync } from 'node:fs'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
 
@@ -32,9 +33,30 @@ function compressCppGrammar(): Plugin {
   }
 }
 
-// https://vite.dev/config/
-export default defineConfig({
-  plugins: [react(), compressCppGrammar()],
+function demoPage(): Plugin {
+  const policy = [
+    "default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'",
+    "connect-src 'self'", "worker-src 'self' blob:", "img-src 'self' data: blob:", "font-src 'self'",
+    "base-uri 'none'", "form-action 'none'",
+  ].join('; ')
+  return {
+    name: 'cockpit-static-demo',
+    transformIndexHtml(html) {
+      return {
+        html: html.replace(/^\s*<link[^>]+https:\/\/fonts\.(?:googleapis|gstatic)\.com[^>]*>/gm, ''),
+        tags: [{ tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: policy }, injectTo: 'head-prepend' }],
+      }
+    },
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'README.md', source: readFileSync(new URL('../README.md', import.meta.url)) })
+    },
+  }
+}
+
+export default defineConfig(({ mode }) => ({
+  base: mode === 'demo' ? './' : '/',
+  build: { outDir: mode === 'demo' ? 'dist-demo' : 'dist' },
+  plugins: [react(), compressCppGrammar(), ...(mode === 'demo' ? [demoPage()] : [])],
   server: {
     port: 5173,
     proxy: {
@@ -44,4 +66,4 @@ export default defineConfig({
       }
     }
   }
-})
+}))

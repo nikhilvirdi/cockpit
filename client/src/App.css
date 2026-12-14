@@ -262,6 +262,16 @@ small { color: var(--muted); }
 .graph-message { padding: 5px 15px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--border); }
 .overview-list { position: absolute; inset: 0; overflow: auto; padding: 12px 15px; }
 .snapshot-banner { background: var(--raised); }
+.demo-banner {
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+.demo-banner a { color: inherit; text-underline-offset: 0.2em; }
 .overview-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .edge-legend { display: flex; align-items: center; gap: 7px; }
 .edge-legend span { width: 18px; border-top: 2px dotted currentColor; }

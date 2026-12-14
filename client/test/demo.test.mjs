@@ -9,9 +9,10 @@ import { chromium } from 'playwright';
 const require = createRequire(new URL('../../server/package.json', import.meta.url));
 const express = require('express');
 
-test('the precomputed examples work from a static frontend without an analysis backend', async t => {
-  const dist = fileURLToPath(new URL('../dist/', import.meta.url));
-  const server = express().use(express.static(dist)).listen(0, '127.0.0.1');
+test('the demo works under a project subpath without an analysis backend', async t => {
+  const dist = fileURLToPath(new URL('../dist-demo/', import.meta.url));
+  const subpath = '/project/site';
+  const server = express().use(subpath, express.static(dist)).listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => new Promise(resolve => server.close(resolve)));
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -23,17 +24,33 @@ test('the precomputed examples work from a static frontend without an analysis b
   page.setDefaultTimeout(8000);
   const exceptions = [];
   const apiRequests = [];
+  const externalRequests = [];
+  const workers = [];
+  const isApi = url => /(?:^|\/)api(?:\/|$)/.test(url.pathname);
   page.on('pageerror', error => exceptions.push(error.message));
+  page.on('worker', worker => workers.push(worker.url()));
   page.on('request', request => {
-    if (new URL(request.url()).pathname.startsWith('/api/')) apiRequests.push(request.url());
+    const url = new URL(request.url());
+    if (isApi(url)) apiRequests.push(url.href);
+    if (url.origin !== origin) externalRequests.push(url.href);
   });
-  await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ body: '', contentType: 'text/css' }));
-  await page.goto(origin);
-  const index = await (await fetch(`${origin}/examples/index.json`)).json();
-  assert.equal(index.length, 3);
+  await page.route(url => isApi(url) || url.origin !== origin, route => route.abort());
+  await page.addInitScript(() => {
+    window.policyViolations = [];
+    document.addEventListener('securitypolicyviolation', event => window.policyViolations.push(event.violatedDirective));
+  });
+  const url = origin + subpath + '/';
+  await page.goto(url);
+  await page.getByRole('note').getByText('Run Cockpit locally to analyze your own repository.').waitFor();
+  assert.match(await page.getByRole('link', { name: 'Quick start' }).getAttribute('href'), /README\.md#quick-start-for-javascript-and-typescript$/);
+  assert.equal(await page.getByLabel('Repository URL').count(), 0);
+  assert.equal(await page.getByLabel('Select a local project folder').count(), 0);
+  assert.ok(await page.getByRole('img', { name: 'Cockpit' }).evaluate(img => img.decode().then(() => img.naturalWidth)));
+  assert.match(await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content'), /default-src 'none'/);
+  const index = await (await fetch(url + 'examples/index.json')).json();
+  assert.ok(index.length >= 3);
   assert.ok(index.some(example => example.gzip));
 
-  await page.getByRole('button', { name: 'Examples', exact: true }).click();
   const gallery = page.getByRole('list', { name: 'Precomputed examples' });
   for (const entry of index) {
     const response = page.waitForResponse(item => item.url().includes(`/${entry.id}.cockpit.json`));
@@ -51,7 +68,7 @@ test('the precomputed examples work from a static frontend without an analysis b
   await page.getByRole('searchbox').fill('index.test-d.ts');
   await page.getByLabel('Search results').getByRole('button', { name: /index\.test-d\.ts/ }).click();
   await page.getByRole('button', { name: 'Inspect dependency to index.js' }).click();
-  await page.locator('.source-excerpt').first().waitFor();
+  await page.locator('.source-excerpt[data-highlighted="true"]').first().waitFor();
   const search = async file => {
     await page.getByRole('searchbox').fill(file);
     await page.getByLabel('Search results').getByRole('button', { name: file + ' ' + file, exact: true }).click();
@@ -71,11 +88,18 @@ test('the precomputed examples work from a static frontend without an analysis b
   await page.getByRole('button', { name: 'Snapshot JSON' }).click();
   const event = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download snapshot' }).click();
-  const exported = JSON.parse(await readFile(await (await event).path(), 'utf8'));
+  const exportedPath = await (await event).path();
+  const exported = JSON.parse(await readFile(exportedPath, 'utf8'));
   assert.equal(exported.credits.attribution, 'Sindre Sorhus');
   assert.equal(exported.credits.license, 'MIT');
   assert.match(exported.credits.notice, /MIT License/);
   assert.ok(exported.graph.functionGraph.edges.length);
+  await page.getByLabel('Select a Cockpit snapshot').setInputFiles({ name: 'cockpit.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(exported)) });
+  await page.locator('.snapshot-banner').getByText(index[0].commit.slice(0, 12)).waitFor();
+  assert.ok(workers.some(worker => worker.includes('elk')));
   assert.deepEqual(apiRequests, []);
+  assert.deepEqual(externalRequests, []);
   assert.deepEqual(exceptions, []);
+  assert.deepEqual(await page.evaluate(() => window.policyViolations), []);
 });

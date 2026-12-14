@@ -6,6 +6,7 @@ import SunIcon, { type SunIconHandle } from './icons/SunIcon';
 import MoonIcon, { type MoonIconHandle } from './icons/MoonIcon';
 import ExampleGallery from './ExampleGallery';
 import type { Example } from '../examples';
+import { demo, quickStart } from '../demo';
 
 interface Props {
   theme: Theme;
@@ -60,12 +61,16 @@ export default function Sidebar({
   return (
     <aside className="explorer-sidebar" aria-label="Repository and graph navigation">
       <div className="sidebar-header">
-        <img src="/cockpit.svg" alt="Cockpit" className="sidebar-logo" />
+        <img src={import.meta.env.BASE_URL + 'cockpit.svg'} alt="Cockpit" className="sidebar-logo" />
       </div>
 
       <div className="source-controls">
         <div className="source-body">
-          <div className="segmented" aria-label="Source type">
+          {demo && <p className="demo-banner" role="note">
+            Run Cockpit locally to analyze your own repository.{' '}
+            <a href={quickStart} target="_blank" rel="noopener noreferrer">Quick start</a>
+          </p>}
+          {!demo && <><div className="segmented" aria-label="Source type">
             <button type="button" aria-pressed={inputMode === 'github'} onClick={() => onInputMode('github')}>GitHub</button>
             <button type="button" aria-pressed={inputMode === 'folder'} onClick={() => onInputMode('folder')}>Local folder</button>
             <button type="button" aria-pressed={inputMode === 'examples'} onClick={() => onInputMode('examples')}>Examples</button>
@@ -81,7 +86,7 @@ export default function Sidebar({
           </form>
           {inputMode === 'folder' && (
             <button className="primary-button" type="button" disabled={loading} onClick={onFolder}>Select folder</button>
-          )}
+          )}</>}
           {inputMode === 'examples' && <ExampleGallery loading={loading} onExample={onExample} />}
           <button type="button" className="quiet-button" disabled={loading} onClick={onImport}>Import snapshot</button>
         </div>

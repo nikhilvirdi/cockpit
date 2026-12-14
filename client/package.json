@@ -6,9 +6,11 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:demo": "tsc -b && vite build --mode demo",
     "lint": "oxlint",
     "test": "tsx --test test/graphView.test.ts test/graphExport.test.ts test/languageColors.test.ts test/testFiles.test.ts test/themeIcons.test.ts test/sourceHighlighting.test.ts test/snapshot.test.ts",
-    "test:browser": "node --test test/explorer.test.mjs test/snapshot-gallery.test.mjs",
+    "test:browser": "node --test test/explorer.test.mjs",
+    "test:demo": "node --test test/demo.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

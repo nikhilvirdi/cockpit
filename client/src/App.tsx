@@ -24,6 +24,7 @@ import { applyTheme, getStoredTheme, type Theme } from './theme';
 import { isTestPath } from './testFiles';
 import { readSnapshotFile, snapshotName, type LoadedSnapshot, type SnapshotMetadata } from './snapshot';
 import { loadExample, type Example } from './examples';
+import { demo } from './demo';
 import readme from '../../README.md?raw';
 import './App.css';
 
@@ -74,7 +75,7 @@ export default function App() {
   const input = useRef<HTMLInputElement>(null);
   const snapshotInput = useRef<HTMLInputElement>(null);
   const [theme, setTheme] = useState<Theme>(getStoredTheme);
-  const [inputMode, setInputMode] = useState<InputMode>('github');
+  const [inputMode, setInputMode] = useState<InputMode>(demo ? 'examples' : 'github');
   const nextRequestId = useRef(0);
   const activeRequest = useRef<{ id: number; request: AnalysisRequest; controller: AbortController } | undefined>(undefined);
   const pickingFolder = useRef(false);
@@ -517,6 +518,7 @@ export default function App() {
   }
 
   function analyzeGithub(url: string) {
+    if (demo) return;
     const segments = url.split('/').filter(Boolean);
     const label = segments[segments.length - 1]?.replace(/\.git$/, '') || 'repository';
     return runAnalysis({ mode: 'github', label, run: (signal, onStage) => analyze(fetch('/api/analyze', {
@@ -542,7 +544,7 @@ export default function App() {
   }
 
   async function pickFolder() {
-    if (activeRequest.current || pickingFolder.current) return;
+    if (demo || activeRequest.current || pickingFolder.current) return;
     const picker = (window as Window & {
       showDirectoryPicker?: (options: { mode: 'read' }) => Promise<FolderHandle>;
     }).showDirectoryPicker;
@@ -569,6 +571,7 @@ export default function App() {
   }
 
   function folderChanged(event: ChangeEvent<HTMLInputElement>) {
+    if (demo) return;
     const files = event.currentTarget.files;
     if (!files?.length || activeRequest.current || pickingFolder.current) return;
     const name = files[0].webkitRelativePath.split('/')[0] || 'Local folder';
@@ -613,11 +616,11 @@ export default function App() {
 
   return (
     <div className="app-container">
-      <input ref={element => {
+      {!demo && <input ref={element => {
         input.current = element;
         element?.setAttribute('webkitdirectory', '');
       }} type="file" multiple hidden
-        aria-label="Select a local project folder" onChange={folderChanged} />
+        aria-label="Select a local project folder" onChange={folderChanged} />}
       <input ref={snapshotInput} type="file" hidden accept=".json,application/json"
         aria-label="Select a Cockpit snapshot" onChange={importChanged} />
       {interruption && <div className={'error-notice' + (interruption.canceled ? ' canceled' : '')} role={interruption.canceled ? 'status' : 'alert'}>
