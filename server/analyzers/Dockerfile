@@ -1,11 +1,11 @@
-FROM golang:1.27.4-trixie AS go-build
+FROM golang:1.27.4-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28 AS go-build
 WORKDIR /build
 COPY go/go.mod go/go.sum ./
 RUN go mod download
 COPY go/main.go ./
 RUN CGO_ENABLED=0 go build -trimpath -o /go-analyze .
 
-FROM golang:1.27.4-trixie AS toolchain
+FROM golang:1.27.4-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28 AS toolchain
 RUN apt-get update && apt-get install -y --no-install-recommends \
     clang-19 libclang-19-dev llvm-19-dev openjdk-21-jdk-headless python3-venv curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -29,8 +29,9 @@ COPY --from=build /opt/cockpit/jars ./jars
 COPY --from=build /opt/cockpit/Analyze*.class ./
 COPY --from=build /opt/cockpit/clang-analyze .
 COPY python.py run.sh ./
-RUN sed -i 's/\r$//' run.sh
 COPY smoke ./smoke
 ENV PATH="/usr/local/go/bin:/usr/bin:/bin" GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOTELEMETRY=off \
-    GOPACKAGESDRIVER=off GOENV=off CGO_ENABLED=0 GOCACHE=/tmp/go-cache GOPATH=/tmp/go GIT_CONFIG_NOSYSTEM=1
+    GOPACKAGESDRIVER=off GOENV=off CGO_ENABLED=0 GOCACHE=/tmp/go-cache GOPATH=/tmp/go GIT_CONFIG_NOSYSTEM=1 \
+    HOME=/tmp TMPDIR=/tmp
+USER 65532:65532
 ENTRYPOINT ["/bin/sh", "/opt/cockpit/run.sh"]
