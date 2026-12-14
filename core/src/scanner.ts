@@ -2,8 +2,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { languageOf, EXCLUDED_DIRECTORIES, isAnalysisInput } from './sourceKinds';
 import type { ExclusionKind } from './exclusions';
-export { EXCLUDED_DIRECTORIES } from './sourceKinds';
-
 export const SUPPORTED_EXTENSIONS = new Set([
   '.ts',
   '.tsx',

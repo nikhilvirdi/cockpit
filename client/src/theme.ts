@@ -3,7 +3,7 @@ import { FALLBACK_EDGE_COLOR, getEdgeColor, LANGUAGE_PALETTE, type SupportedLang
 
 export type Theme = 'light' | 'dark';
 
-export const THEME_STORAGE_KEY = 'cockpit-theme';
+const THEME_STORAGE_KEY = 'cockpit-theme';
 
 export function getStoredTheme(): Theme {
   try {
@@ -29,8 +29,8 @@ export function applyTheme(theme: Theme): void {
   }
 }
 
-export const nodeWidth = 174;
-export const nodeHeight = 54;
+const nodeWidth = 174;
+const nodeHeight = 54;
 
 export function getGraphStyles(theme: Theme): StylesheetJson {
   const isDark = theme === 'dark';

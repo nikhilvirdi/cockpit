@@ -181,7 +181,7 @@ function readConfig(configPath: string, root: string): TsConfigInfo {
  * Find the nearest tsconfig.json or jsconfig.json by walking up from the given directory.
  * Respects extends chains and merges configurations.
  */
-export function findNearestTsConfig(startDir: string, rootDir: string): TsConfigInfo {
+function findNearestTsConfig(startDir: string, rootDir: string): TsConfigInfo {
   // Normalize paths
   const normalizedStart = path.resolve(startDir);
   const normalizedRoot = path.resolve(rootDir);

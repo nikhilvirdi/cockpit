@@ -7,14 +7,14 @@ export interface MoonIconHandle {
   stopAnimation: () => void;
 }
 
-export interface MoonIconProps {
+interface MoonIconProps {
   size?: number;
   className?: string;
 }
 
 const SVG_VARIANTS: Variants = MOON_ROTATION;
 
-export const MoonIcon = forwardRef<MoonIconHandle, MoonIconProps>(function MoonIcon(
+const MoonIcon = forwardRef<MoonIconHandle, MoonIconProps>(function MoonIcon(
   { size = 20, className },
   ref
 ) {

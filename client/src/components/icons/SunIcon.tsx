@@ -7,14 +7,14 @@ export interface SunIconHandle {
   stopAnimation: () => void;
 }
 
-export interface SunIconProps {
+interface SunIconProps {
   size?: number;
   className?: string;
 }
 
 const RAY_VARIANTS: Variants = RAY_ANIMATION;
 
-export const SunIcon = forwardRef<SunIconHandle, SunIconProps>(function SunIcon(
+const SunIcon = forwardRef<SunIconHandle, SunIconProps>(function SunIcon(
   { size = 20, className },
   ref
 ) {

@@ -140,7 +140,7 @@ export function indexGraphs(data: GraphData) {
     dependencyIssuesByFile, externalImportsByFile };
 }
 
-export function incident(index: GraphIndex, id: string) {
+function incident(index: GraphIndex, id: string) {
   return [...(index.outgoing.get(id) ?? []), ...(index.incoming.get(id) ?? [])];
 }
 
