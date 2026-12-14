@@ -16,7 +16,7 @@ Snapshots are UTF-8 JSON files. Unicode escapes preserve non-ASCII source text o
 
 Version 1.0 defined the saved analysis. Version 1.1 adds optional view state and credits. Exports larger than 8 MiB use version 1.2 with a compact graph. It interns repeated strings, represents source ranges as tuples, and stores repeated call and diagnostic evidence once. Cockpit reads all three versions. An unsupported major is rejected before the graph is loaded. A newer minor requires a newer reader. Missing view state opens the repository overview. The snapshot stores no local absolute paths, theme, renderer coordinates, or active queries. Paths authored inside the original source can appear in excerpts as text.
 
-The graph is sufficient to browse and query the captured analysis. It is not a source archive or a rerunnable analysis. Cockpit retains up to 480 UTF-16 code units per excerpt, plus a truncation marker, within 512 KiB total. Some covered ranges have only a source location. GitHub locations link to the recorded revision when the user opens them.
+The graph is sufficient to browse and query the captured analysis. It is not a source archive or a rerunnable analysis. Cockpit retains up to 480 UTF-16 code units per excerpt, plus a truncation marker, within 512 KiB total. Some covered ranges have only a source location. GitHub locations link to the recorded revision when selected.
 
 ## Import validation
 

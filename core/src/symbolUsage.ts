@@ -340,7 +340,7 @@ export function traceSymbolUsages(
                 usedInFile: fromFile,
                 usedInScope: scope,
                 typeOnly: false,
-                note: `${elemAccess.getText()} — dynamic member access`
+                note: `${elemAccess.getText()} (dynamic member access)`
               }, elemAccess);
             }
           } else {
