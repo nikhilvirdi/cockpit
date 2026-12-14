@@ -400,13 +400,13 @@ The previous adapter forced `-mod=readonly`, and the folder picker and analyzer 
 
 ### Native scheduling and partial output
 
-The earlier curl traces showed sequential native providers, with Clang taking 31.85 s cold and 27.10 s warm and Python taking about 44.6 s both times. The server's two-request limit did not cause the serial execution. The awaited loop in core did. Native operations now share a cancellation-aware global queue. At two slots and 1 GiB per slot, two simultaneous analysis requests can use at most **2 GiB of analyzer memory combined**. Docker had 7.57 GiB allocated. The cap excludes the Node server and browsers, which run outside this budget.
+The earlier curl traces showed sequential native providers, with Clang taking 31.85 s cold and 27.10 s warm and Python taking about 44.6 s both times. The server's two-request limit did not cause the serial execution. The awaited loop in core did. Native operations now share a cancellation-aware global queue. At two slots and 1 GiB per slot, two simultaneous analysis requests can use at most **2 GiB of analyzer memory combined**. The host had 15.63 GiB of physical memory and Docker had 7.57 GiB allocated. The cap excludes the Node server and browsers, which run outside this budget.
 
 | Pinned local checkout | Sequential before | Bounded parallel after | What the run actually returned |
 |---|---:|---:|---|
 | curl, first request | 126.37 s | 61.08 s | Both old native outputs were lost at the host deadline. The after run returned 381 resolved includes, 45 heuristic Python imports and 3 heuristic Python call edges. |
 | curl, immediate repeat | 107.39 s | 47.40 s | Resolved includes changed from 732 to 1,553. The after run again returned 45 heuristic Python imports and 3 heuristic call edges. |
-| ItsDangerous | 42.53 s | 20.72 s | The after run completed 11 of 15 semantic files, with 33 of 38 call edges. A separate quieter capture returned all 38 call edges in 6.29 s. |
+| ItsDangerous | 42.53 s | 20.72 s | The after run completed 11 of 15 semantic files, with 33 of 38 call edges. Separate quieter checkout replays returned all 38 call edges in 9.66 s before and 6.29 s after. |
 
 These timings start with an existing checkout and include discovery, snapshot copies, native execution and graph assembly. The first request in each process is the cold sample. Windows and Docker remain variable even without Git acquisition. The original GitHub browser runs returned 1,913 curl includes, so the faster local runs do not establish equivalent Clang coverage. A separate after capture returned all 1,913 includes in 37.18 s. Clang still checks between translation units, and Go keeps completed module loads. An in-flight Go module load has no independently retained structure if it cannot return data before the host stops it.
 
@@ -434,3 +434,19 @@ The fix registers one keyboard listener and reads current state through a React 
 |---|---:|---:|---:|---:|---:|
 | Before the fix | 51.19 | 90.24 | 90.47 | 90.60 | 90.70 |
 | After the fix | 50.71 | 53.25 | 53.51 | 53.65 | 53.76 |
+
+| Chromium used JS heap after forced GC (MiB) | Load 1 | Load 2 | Load 3 | Load 4 | Load 5 |
+|---|---:|---:|---:|---:|---:|
+| Live analysis before the fix | 50.95 | 89.73 | 89.89 | 89.92 | 90.06 |
+| Live analysis after the fix | 50.86 | 53.27 | 53.45 | 53.59 | 53.73 |
+| Offline snapshot import before the fix | 49.00 | 49.03 | 49.10 | 49.08 | 49.09 |
+| Offline snapshot import after the fix | 49.07 | 49.08 | 49.10 | 49.11 | 49.06 |
+| Offline snapshot replacements in one document before the fix | 49.04 | 51.41 | 51.68 | 51.78 | 51.94 |
+
+The fifth real analysis retained 36.33 MiB less heap after the fix. The fixed live series grew 5.6% from the first load and 0.8% from the second. All offline cycles used the 30,500,657-byte export and made zero API requests. Reloading the start screen reduced used JS heap to about 2.89 MiB after each offline import. The complete live cycles took 208.70 to 331.53 s before and 223.04 to 410.27 s after. Those spans include folder upload, graph transfer and briefly exploring both graph views under different host load.
+
+### Final verification and test artifacts
+
+The production build, `npm test`, Docker-backed native fixtures, HTTP disconnect cleanup test, and targeted Chromium checks passed. The final isolated golden run passed all six repositories. ItsDangerous gained the separately recorded import and retained all 38 calls. JSON-java retained 235 dependency pairs and 1,724 calls. A corpus run while browser benchmarks competed for resources timed out in Go on chi and recovered 33 of 38 ItsDangerous calls. Both cases triggered the corpus assertions, and the isolated rerun recovered the full expected counts under the same limits.
+
+The dedicated scratch directory `C:\Users\Asus\AppData\Local\Temp\cockpit-native-tier-audit` held 15,686 files totaling 1,584,513,086 logical bytes (1,511.11 MiB). It held the pinned test checkouts, overlays, temporary workspaces, Chromium profiles, heap snapshots and measurements. The normal production build refreshed the ignored `core/dist` and `client/dist` directories. The final Docker inventory found no `cockpit-native-` containers. The scratch directory is the deletion target after this report is committed. Existing golden checkouts and analyzer images are outside cleanup scope.
