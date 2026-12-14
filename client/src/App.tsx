@@ -840,9 +840,12 @@ function LanguageCoveragePanel({ rows }: { rows: LanguageCoverage[] }) {
         const empty = eligible >= 20 && item.edgeCount === 0;
         const reasons = item.skippedGroups.filter(group => group.reason !== 'excluded').sort((a, b) => b.count - a.count).slice(0, 2);
         return <li key={item.language + ':' + item.root}>
-          <strong>{languageName[item.language]}: {item.filesVerified === undefined
+          <strong>{languageName[item.language]}: {item.callSites
+            ? `${item.callSites.resolved.toLocaleString()} of ${item.callSites.total.toLocaleString()} call sites resolved`
+            : item.filesVerified === undefined
             ? `${item.filesAnalyzed} of ${item.filesDiscovered} files analyzed in this snapshot`
             : `${item.filesVerified} of ${eligible} files verified`}</strong>
+          {item.callSites && <small>{item.filesVerified?.toLocaleString()} of {eligible.toLocaleString()} files verified</small>}
           {reasons.length > 0 && <small>{reasons.map(group => `${skipLabels[group.reason]} (${group.count})`).join(', ')}</small>}
           {(failed || empty) && <p className="coverage-warning" role="alert">
             {failed ? `${languageName[item.language]} analysis failed.` : `${languageName[item.language]} analysis returned no edges.`}

@@ -19,18 +19,25 @@ import (
 )
 
 type result struct {
-	Version          int      `json:"version"`
-	Tool             string   `json:"tool"`
-	Files            [][]any  `json:"files"`
-	FileSkips        [][]any  `json:"fileSkips"`
-	Callables        [][]any  `json:"callables"`
-	EntryPoints      []string `json:"entryPoints"`
-	Packages         [][]any  `json:"packages"`
-	Dependencies     [][]any  `json:"dependencies"`
-	DependencyIssues [][]any  `json:"dependencyIssues"`
-	ExternalImports  [][]any  `json:"externalImports"`
-	Calls            [][]any  `json:"calls"`
-	Diagnostics      []string `json:"diagnostics"`
+	Version          int       `json:"version"`
+	Tool             string    `json:"tool"`
+	Files            [][]any   `json:"files"`
+	FileSkips        [][]any   `json:"fileSkips"`
+	Callables        [][]any   `json:"callables"`
+	EntryPoints      []string  `json:"entryPoints"`
+	Packages         [][]any   `json:"packages"`
+	Dependencies     [][]any   `json:"dependencies"`
+	DependencyIssues [][]any   `json:"dependencyIssues"`
+	ExternalImports  [][]any   `json:"externalImports"`
+	Calls            [][]any   `json:"calls"`
+	Diagnostics      []string  `json:"diagnostics"`
+	CallSites        callSites `json:"callSites"`
+	PartialTypeFiles []string  `json:"partialTypeFiles"`
+}
+
+type callSites struct {
+	Resolved int `json:"resolved"`
+	Total    int `json:"total"`
 }
 
 func main() {
@@ -81,6 +88,13 @@ func main() {
 			return ""
 		}
 		return filepath.ToSlash(name)
+	}
+	projectFile := func(file string) string {
+		name := relative(file)
+		if strings.Contains("/"+name, "/vendor/") {
+			return ""
+		}
+		return name
 	}
 	fset := token.NewFileSet()
 	sources := map[string][]byte{}
@@ -139,6 +153,8 @@ func main() {
 	}
 	sort.Strings(directories)
 	seen := map[string]bool{}
+	partial := map[string]bool{}
+	seenCalls := map[string]bool{}
 	workPatterns := map[string][]string{}
 	for _, directory := range directories {
 		if work := workspaces[directory]; work != "" {
@@ -148,18 +164,25 @@ func main() {
 	loadedWorkspaces := map[string]bool{}
 	for _, directory := range directories {
 		env := append(os.Environ(), "GOPROXY=off", "GOSUMDB=off", "GOVCS=*:off", "GOTOOLCHAIN=local", "GOENV=off",
-			"CGO_ENABLED=0", "GOPACKAGESDRIVER=off", "GOFLAGS=-mod=readonly")
+			"CGO_ENABLED=0", "GOPACKAGESDRIVER=off")
 		patterns := []string{"./..."}
+		vendorRoot := directory
 		if work := workspaces[directory]; work != "" {
 			if loadedWorkspaces[work] {
 				continue
 			}
 			loadedWorkspaces[work] = true
 			env = append(env, "GOWORK="+work)
+			vendorRoot = filepath.Dir(work)
 			patterns = workPatterns[work]
 		} else {
 			env = append(env, "GOWORK=off")
 		}
+		mode := "readonly"
+		if info, err := os.Stat(filepath.Join(vendorRoot, "vendor", "modules.txt")); err == nil && info.Mode().IsRegular() {
+			mode = "vendor"
+		}
+		env = append(env, "GOFLAGS=-mod="+mode)
 		cfg := &packages.Config{Dir: directory, Fset: fset, Env: env, Mode: packages.LoadAllSyntax | packages.NeedModule,
 			ParseFile: func(files *token.FileSet, filename string, src []byte) (*ast.File, error) {
 				tree, err := parser.ParseFile(files, filename, src, parser.SkipObjectResolution)
@@ -173,7 +196,7 @@ func main() {
 		var project []*packages.Package
 		packages.Visit(loaded, func(pkg *packages.Package) bool {
 			for _, filename := range pkg.GoFiles {
-				if relative(filename) != "" {
+				if projectFile(filename) != "" {
 					project = append(project, pkg)
 					break
 				}
@@ -206,7 +229,7 @@ func main() {
 			}
 			for _, tree := range pkg.Syntax {
 				filename := fset.PositionFor(tree.Pos(), false).Filename
-				rel := relative(filename)
+				rel := projectFile(filename)
 				if rel == "" {
 					continue
 				}
@@ -246,7 +269,7 @@ func main() {
 			seen[id] = true
 			var packageFiles []string
 			for _, tree := range pkg.Syntax {
-				if file := relative(fset.PositionFor(tree.Pos(), false).Filename); file != "" {
+				if file := projectFile(fset.PositionFor(tree.Pos(), false).Filename); file != "" {
 					packageFiles = append(packageFiles, file)
 				}
 			}
@@ -264,11 +287,26 @@ func main() {
 				configuration = moduleFile
 			}
 			for _, tree := range pkg.Syntax {
-				file := relative(fset.PositionFor(tree.Pos(), false).Filename)
+				file := projectFile(fset.PositionFor(tree.Pos(), false).Filename)
 				if file == "" {
 					continue
 				}
 				out.Files = append(out.Files, []any{file, "go"})
+				if pkg.IllTyped || len(pkg.Errors) > 0 {
+					found := false
+					ast.Inspect(tree, func(node ast.Node) bool {
+						if expression, ok := node.(ast.Expr); ok {
+							found = found || pkg.TypesInfo.Types[expression].Type != nil
+						}
+						if ident, ok := node.(*ast.Ident); ok {
+							found = found || pkg.TypesInfo.Uses[ident] != nil || pkg.TypesInfo.Defs[ident] != nil
+						}
+						return !found
+					})
+					if found {
+						partial[file] = true
+					}
+				}
 				for _, spec := range tree.Imports {
 					name, _ := strconv.Unquote(spec.Path.Value)
 					dependency := pkg.Imports[name]
@@ -329,11 +367,20 @@ func main() {
 							return true
 						}
 						target := called(pkg.TypesInfo, call.Fun)
+						value := pkg.TypesInfo.Types[call.Fun]
+						position := fset.PositionFor(call.Pos(), false)
+						site := file + ":" + strconv.Itoa(position.Offset)
+						if !seenCalls[site] && !value.IsBuiltin() && !value.IsType() {
+							seenCalls[site] = true
+							out.CallSites.Total++
+							if target != nil {
+								out.CallSites.Resolved++
+							}
+						}
 						at := location(call.Pos(), call.End())
 						if target != nil && decls[target.Origin()] != nil && !pkg.IllTyped {
 							out.Calls = append(out.Calls, []any{at, caller, decls[target.Origin()], "call"})
 						} else if target == nil {
-							value := pkg.TypesInfo.Types[call.Fun]
 							if !value.IsBuiltin() && !value.IsType() {
 								out.Calls = append(out.Calls, []any{at, caller, nil, "call", "Go could not establish a concrete static call target."})
 							}
@@ -347,6 +394,10 @@ func main() {
 	for message := range diagnostics {
 		out.Diagnostics = append(out.Diagnostics, message)
 	}
+	for file := range partial {
+		out.PartialTypeFiles = append(out.PartialTypeFiles, file)
+	}
+	sort.Strings(out.PartialTypeFiles)
 	sort.Strings(out.Diagnostics)
 	if err := json.NewEncoder(os.Stdout).Encode(out); err != nil {
 		os.Exit(1)

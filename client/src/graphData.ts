@@ -124,6 +124,9 @@ export function readGraph(value: unknown): GraphData {
       ...(number(item.filesExcluded) && { filesExcluded: item.filesExcluded }),
       ...(number(item.filesSkipped) && { filesSkipped: item.filesSkipped }),
       ...(number(item.edgeCount) && { edgeCount: item.edgeCount }),
+      ...(object(item.callSites) && number(item.callSites.resolved) && number(item.callSites.total) &&
+        item.callSites.resolved <= item.callSites.total && { callSites: { resolved: item.callSites.resolved, total: item.callSites.total } }),
+      ...(number(item.filesWithPartialTypes) && { filesWithPartialTypes: item.filesWithPartialTypes }),
       skippedGroups: array(item.skippedGroups).flatMap(group => {
         if (!object(group) || !number(group.count) || !group.count) return [];
         const reason = skipReasons.find(reason => reason === group.reason);

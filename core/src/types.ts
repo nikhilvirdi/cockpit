@@ -161,6 +161,8 @@ export interface LanguageCoverage {
   filesExcluded?: number;
   filesSkipped?: number;
   edgeCount?: number;
+  callSites?: { resolved: number; total: number };
+  filesWithPartialTypes?: number;
   skippedGroups: { reason: SkipReason; count: number; examples: string[] }[];
   diagnostics: string[];
   failureCode?: string;

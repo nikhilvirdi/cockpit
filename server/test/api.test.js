@@ -376,8 +376,9 @@ async function runTests() {
 
     // 9. Upload endpoint: enforce the default entry and expanded byte limits.
     const largeFilesZip = new AdmZip();
-    for (let i = 0; i <= 5000; i++) {
-      largeFilesZip.addFile(`pkg/mod_${i}.py`, Buffer.from('# file'));
+    largeFilesZip.addFile('vendor/modules.txt', Buffer.from('# example.test/dependency v1.0.0\n'));
+    for (let i = 0; i < 5000; i++) {
+      largeFilesZip.addFile(`vendor/example.test/dependency/file_${i}.go`, Buffer.from('package dependency\n'));
     }
     const largeFilesBuffer = largeFilesZip.toBuffer();
     const largeFilesFormData = new FormData();
@@ -390,7 +391,8 @@ async function runTests() {
     assert.match((await largeFilesRes.json()).error, /too many entries/);
 
     const large50MbZip = new AdmZip();
-    large50MbZip.addFile('pkg/large.py', Buffer.alloc(52 * 1024 * 1024, '# big file\n'));
+    large50MbZip.addFile('vendor/modules.txt', Buffer.from('# example.test/dependency v1.0.0\n'));
+    large50MbZip.addFile('vendor/example.test/dependency/embedded.txt', Buffer.alloc(52 * 1024 * 1024, 'big file\n'));
     const large50MbFormData = new FormData();
     large50MbFormData.append('bundle', new Blob([large50MbZip.toBuffer()], { type: 'application/zip' }), 'large-50mb.zip');
     const large50MbRes = await fetch(`${baseUrl}/api/analyze-upload`, {

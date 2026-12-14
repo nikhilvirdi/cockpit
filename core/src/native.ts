@@ -67,6 +67,11 @@ export function readNativeResult(bytes: Uint8Array, language: NativeLanguage) {
   return { files: rows(raw.files), fileSkips: rows(raw.fileSkips), packages: rows(raw.packages), callables: rows(raw.callables),
     dependencies: rows(raw.dependencies), dependencyIssues: rows(raw.dependencyIssues), externalImports: rows(raw.externalImports),
     calls: rows(raw.calls), diagnostics: rows(raw.diagnostics),
+    partialTypeFiles: Object.hasOwn(raw, 'partialTypeFiles') ? rows(raw.partialTypeFiles) : undefined,
+    callSites: isObject(raw.callSites) && typeof raw.callSites.resolved === 'number' && typeof raw.callSites.total === 'number' &&
+      Number.isSafeInteger(raw.callSites.resolved) && Number.isSafeInteger(raw.callSites.total) &&
+      raw.callSites.resolved >= 0 && raw.callSites.resolved <= raw.callSites.total
+      ? { resolved: raw.callSites.resolved, total: raw.callSites.total } : undefined,
     entryPoints: Object.hasOwn(raw, 'entryPoints') ? rows(raw.entryPoints) : undefined };
 }
 
@@ -310,7 +315,11 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
     const messages = [...diagnostics].sort();
     if (!hasResults) messages.push('The analyzer returned no verified source files or skip reasons for this language.');
     else if (!relationshipModes.has(mode)) messages.push('The analyzer completed without finding confirmed relationships in the verified files.');
-    return languageCoverage(mode, nativeTools[language], files, verified, skipped, messages);
+    const coverage = languageCoverage(mode, nativeTools[language], files, verified, skipped, messages);
+    const filesWithPartialTypes = input.partialTypeFiles && new Set(input.partialTypeFiles.filter((file): file is string =>
+      typeof file === 'string' && verified.has(file) && skipped.has(file) && skipped.get(file) !== 'excluded')).size;
+    return { ...coverage, ...(input.callSites && { callSites: input.callSites }),
+      ...(filesWithPartialTypes !== undefined && { filesWithPartialTypes }) };
   });
   result.functions.coverage = !result.functions.nodes.length && result.coverage.every(item => item.status === 'failed') ? 'unavailable'
     : result.coverage.some(item => item.status === 'partial' || item.status === 'failed') || result.functions.unresolved.length

@@ -64,6 +64,21 @@ test('native coverage distinguishes unresolved symbols from verified source', {
     assert.equal(coverage.skippedGroups[0].reason, 'unresolved-symbols');
     assert.ok(coverage.edgeCount > 0);
   }
+  const workspace = path.join(root, 'go');
+  const vendor = path.join(workspace, 'vendor');
+  const dependency = path.join(vendor, 'example.test', 'unavailable');
+  await fs.mkdir(dependency, { recursive: true });
+  await fs.writeFile(path.join(vendor, 'modules.txt'), '# example.test/unavailable v1.0.0\n## explicit; go 1.23\nexample.test/unavailable\n');
+  await fs.writeFile(path.join(dependency, 'dep.go'), 'package unavailable\nimport _ "embed"\n//go:embed data.txt\nvar data string\nfunc Use() string { return data }\n');
+  await fs.writeFile(path.join(dependency, 'data.txt'), 'This is vendored embed input.');
+  const vendored = await analyzeWorkspace(workspace, { analyzeNative: nativeProvider(output) });
+  const [coverage] = vendored.languageCoverage;
+  assert.equal(coverage.filesDiscovered, 2);
+  assert.equal(coverage.filesVerified, 2);
+  assert.deepEqual(coverage.callSites, { resolved: 2, total: 2 });
+  assert.equal(coverage.filesWithPartialTypes, 0);
+  assert.ok(vendored.nodes.every(node => !node.id.startsWith('vendor/')));
+  assert.ok(vendored.externalImports.some(entry => entry.packageName === 'example.test/unavailable'));
 });
 
 test('aborting JavaScript analysis terminates its worker', async () => {

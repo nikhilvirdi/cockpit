@@ -12,6 +12,12 @@ const scanned = filterFileList(selected);
 assert.deepEqual(scanned.files.map(file => file.relativePath), ['build/debug/compile_commands.json', 'src/main.cpp']);
 assert.deepEqual(scanned.exclusions, [{ kind: 'directory', count: 2, examples: ['build', 'node_modules'] }]);
 
+const vendorSelection = ['demo/go.mod', 'demo/vendor/modules.txt', 'demo/vendor/example.test/mod/mod.go',
+  'demo/vendor/example.test/mod/data.txt', 'demo/vendor/example.test/mod/.git/config', 'demo/other/vendor/data.txt']
+  .map(webkitRelativePath => ({ webkitRelativePath, name: webkitRelativePath.split('/').at(-1) })) as unknown as FileList;
+assert.deepEqual(filterFileList(vendorSelection).files.map(file => file.relativePath),
+  ['go.mod', 'vendor/modules.txt', 'vendor/example.test/mod/mod.go', 'vendor/example.test/mod/data.txt']);
+
 const fixture = JSON.parse(readFileSync(new URL('./large-graph.json', import.meta.url), 'utf8'));
 const large = indexGraphs(readGraph(fixture)).files;
 const overview = projectGraph(large, undefined, 1);

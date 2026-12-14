@@ -101,9 +101,9 @@ function runAnalyzerContainer(image, args, { mount, signal, timeout, maxOutput =
   }).finally(release);
 }
 
-async function snapshot(root, signal, copyTo) {
+async function snapshot(root, signal, copyTo, language) {
   const hashes = new Map();
-  const pending = [{ directory: '', metadataOnly: false }];
+  const pending = [{ directory: '', metadataOnly: false, vendor: false }];
   let entries = 0;
   let size = 0;
 
@@ -139,7 +139,7 @@ async function snapshot(root, signal, copyTo) {
   }
 
   while (pending.length) {
-    const { directory, metadataOnly } = pending.pop();
+    const { directory, metadataOnly, vendor } = pending.pop();
     const files = await fs.opendir(path.join(root, directory));
     await makeDirectory(directory);
     for await (const entry of files) {
@@ -150,14 +150,21 @@ async function snapshot(root, signal, copyTo) {
       if (lower === '.git' || /\.scip$/i.test(lower)) continue;
       const relative = directory ? directory + '/' + entry.name : entry.name;
       if (entry.isDirectory()) {
+        if (!vendor && !metadataOnly && entry.name === 'vendor' &&
+          (await fs.lstat(path.join(root, relative, 'modules.txt')).catch(error => {
+            if (error.code !== 'ENOENT') throw error;
+          }))?.isFile()) {
+          if (language === 'go') pending.push({ directory: relative, vendor: true, metadataOnly: false });
+          continue;
+        }
         // Preserve Clang metadata while leaving generated build artifacts outside the snapshot.
-        if (lower === 'build' || !EXCLUDED_DIRECTORIES.has(lower)) {
-          pending.push({ directory: relative, metadataOnly: metadataOnly || lower === 'build' });
+        if (vendor || lower === 'build' || !EXCLUDED_DIRECTORIES.has(lower)) {
+          pending.push({ directory: relative, vendor, metadataOnly: !vendor && (metadataOnly || lower === 'build') });
         }
         continue;
       }
       if (!entry.isFile()) continue;
-      if (metadataOnly ? entry.name === 'compile_commands.json' : isAnalysisInput(entry.name)) await capture(relative);
+      if (vendor || (metadataOnly ? entry.name === 'compile_commands.json' : isAnalysisInput(entry.name))) await capture(relative);
     }
   }
   return hashes;
@@ -182,7 +189,7 @@ function nativeProvider(outputDir) {
     try {
       captured = await fs.mkdtemp(path.join(outputDir, 'snapshot-'));
       await fs.chmod(captured, 0o755);
-      const sourceHashes = await snapshot(root, signal, captured);
+      const sourceHashes = await snapshot(root, signal, captured, language);
       signal?.throwIfAborted();
       const mount = 'type=bind,src=' + captured + ',dst=/workspace,readonly';
       let output;
@@ -193,7 +200,7 @@ function nativeProvider(outputDir) {
         throw error;
       }
       signal?.throwIfAborted();
-      const current = await snapshot(root, signal);
+      const current = await snapshot(root, signal, undefined, language);
       if (current.size !== sourceHashes.size || [...sourceHashes].some(([name, hash]) => current.get(name) !== hash)) {
         throw new Error('The source snapshot changed during analysis.');
       }
