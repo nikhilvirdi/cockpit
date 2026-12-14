@@ -149,6 +149,13 @@ export interface AnalyzedGraph extends DependencyGraph {
   exclusions?: AnalysisExclusion[];
 }
 
+export interface TierResult {
+  status: 'complete' | 'partial' | 'failed';
+  filesDone: number;
+  filesEligible: number;
+  stopReason?: 'deadline' | 'memory' | 'error';
+}
+
 export interface LanguageCoverage {
   language: Language;
   root: string;
@@ -161,6 +168,8 @@ export interface LanguageCoverage {
   filesExcluded?: number;
   filesSkipped?: number;
   edgeCount?: number;
+  structural?: TierResult;
+  semantic?: TierResult;
   callSites?: { resolved: number; total: number };
   filesWithPartialTypes?: number;
   skippedGroups: { reason: SkipReason; count: number; examples: string[] }[];

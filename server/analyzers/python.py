@@ -7,11 +7,14 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import sys
+import time
 import tokenize
 import tomllib
 
 import jedi
+import parso
 
 
 def is_main_guard(node):
@@ -24,16 +27,26 @@ def is_main_guard(node):
             return False
 
 
-def analyze(root):
+class FileDeadline(Exception):
+    pass
+
+
+def emit(frame, **fields):
+    print(json.dumps(dict(frame=frame, **fields), ensure_ascii=True, separators=(",", ":")), flush=True)
+
+
+def analyze(root, checkpoints=False):
     result = dict(version=1, tool="jedi 0.19.2", files=[], fileSkips=[], callables=[], dependencies=[], dependencyIssues=[],
                   externalImports=[], calls=[], diagnostics=[], entryPoints=[])
     projects = {}
     configurations_by_file = {}
     packages_by_file = {}
-    scripts = {}
+    sources = {}
+    imports = {}
+    reexports = {}
+    project_dirs = {}
     declarations = {}
     constructors = {}
-    scopes = {}
     mutable_members = set()
 
     def report(message):
@@ -42,7 +55,7 @@ def analyze(root):
 
     def relative(file):
         try:
-            return Path(file).resolve().relative_to(root).as_posix()
+            return Path(os.path.normpath(file)).relative_to(root).as_posix()
         except (ValueError, TypeError):
             return None
 
@@ -119,37 +132,51 @@ def analyze(root):
                 report(f"Python could not read configuration {relative(config)}.")
         return paths, configurations, packages
 
-    for directory, folders, names in os.walk(root):
-        folders[:] = sorted(folder for folder in folders if not folder.startswith(".")
-                            and folder not in {"__pycache__", "node_modules", "dist", "build", "target", "venv"})
-        for name in sorted(names):
-            if not name.endswith(".py"):
-                continue
-            file = Path(directory, name)
-            rel = relative(file)
-            try:
-                with tokenize.open(file) as stream:
-                    source = stream.read()
-                tree = ast.parse(source, filename=rel)
-                tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
-            except (SyntaxError, UnicodeError, OSError, tokenize.TokenError):
-                report(f"Python could not parse {rel}.")
-                result["fileSkips"].append([rel, "parse-error"])
-                continue
-            rows = source.split("\n")
-            result["files"].append([rel, "python"])
-            project_root = root
-            for parent in file.parents:
-                if parent == root or any((parent / marker).is_file() for marker in ("pyproject.toml", "pyrightconfig.json", "setup.cfg", "setup.py")):
-                    project_root = parent
-                    break
-            if project_root not in projects:
-                extra, configuration, packages = project_settings(project_root)
-                search = list(dict.fromkeys([*extra, *(str(p) for p in (project_root / "src", project_root) if p.is_dir())]))
-                projects[project_root] = (jedi.Project(project_root, environment_path=sys.prefix,
-                    load_unsafe_extensions=False, sys_path=search, smart_sys_path=False), configuration, packages)
-            project, configurations_by_file[rel], packages_by_file[rel] = projects[project_root]
-            scripts[rel] = (jedi.Script(source, path=file, project=project), tree, rows, tokens)
+    def parse(file, rel):
+        with tokenize.open(file) as stream:
+            source = stream.read()
+        return source, ast.parse(source, filename=rel)
+
+    def enclosing_project(directory):
+        if directory not in project_dirs:
+            marker = any((directory / name).is_file() for name in ("pyproject.toml", "pyrightconfig.json", "setup.cfg", "setup.py"))
+            project_dirs[directory] = directory if directory == root or marker else enclosing_project(directory.parent)
+        return project_dirs[directory]
+
+    def discover():
+        for directory, folders, names in os.walk(root):
+            folders[:] = sorted(folder for folder in folders if not folder.startswith(".")
+                                and folder not in {"__pycache__", "node_modules", "dist", "build", "target", "venv"})
+            for name in sorted(names):
+                if not name.endswith(".py"):
+                    continue
+                file = Path(directory, name)
+                rel = relative(file)
+                try:
+                    source, tree = parse(file, rel)
+                    rows = source.split("\n")
+                    tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
+                    Declarations(rel, rows, tokens).visit(tree)
+                except (SyntaxError, UnicodeError, OSError, tokenize.TokenError):
+                    report(f"Python could not parse {rel}.")
+                    result["fileSkips"].append([rel, "parse-error"])
+                    continue
+                result["files"].append([rel, "python"])
+                project_root = enclosing_project(file.parent)
+                if project_root not in projects:
+                    extra, configuration, packages = project_settings(project_root)
+                    search = list(dict.fromkeys([*extra, *(str(p) for p in (project_root / "src", project_root / "lib", project_root) if p.is_dir())]))
+                    projects[project_root] = (search, configuration, packages)
+                _, configurations_by_file[rel], packages_by_file[rel] = projects[project_root]
+                sources[rel] = (file, project_root)
+                imports[rel] = [(location(rel, rows, node), getattr(node, "level", 0), getattr(node, "module", None),
+                                 [alias.name for alias in node.names], isinstance(node, ast.ImportFrom))
+                                for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
+                reexports[rel] = {alias.asname or alias.name: (node.level, node.module, alias.name)
+                                  for node in tree.body if isinstance(node, ast.ImportFrom) for alias in node.names
+                                  if alias.name != "*"}
+                if any(is_main_guard(statement) for statement in tree.body):
+                    result["entryPoints"].append(rel)
 
     def position(rows, line, byte):
         return len(rows[line - 1].encode("utf-8")[:byte].decode("utf-8"))
@@ -179,25 +206,20 @@ def analyze(root):
             method = isinstance(owner, ast.ClassDef)
             decorators = [d.id for d in node.decorator_list if isinstance(d, ast.Name)]
             static = decorators == ["staticmethod"] and len(node.decorator_list) == 1
-            if static:
-                decorator = node.decorator_list[0]
-                try:
-                    binding = scripts[self.file][0].goto(decorator.lineno, position(self.rows, decorator.lineno, decorator.col_offset))
-                    static = bool(binding) and all(item.module_name == "builtins" for item in binding)
-                except (ValueError, TypeError, NotImplementedError, RecursionError):
-                    static = False
+            decorator = node.decorator_list[0] if static else None
             constructor = method and node.name == "__init__"
             kind = "constructor" if constructor else "static-method" if method and static else "method" if method else "function"
             result["callables"].append([loc, ".".join([item.name for item in self.stack] + [node.name]), kind])
-            scopes[node] = loc
             name_at = self.names.get((node.lineno, loc[2]))
             if name_at:
-                declarations[(self.file, *name_at)] = (loc, node.name, bool(node.decorator_list) and not static or method and not static and not constructor)
+                declarations[(self.file, *name_at)] = (loc, node.name,
+                    bool(node.decorator_list) and not static or method and not static and not constructor,
+                    (decorator.lineno, position(self.rows, decorator.lineno, decorator.col_offset)) if decorator else None)
             if constructor and not node.decorator_list and not owner.decorator_list and not owner.keywords \
                     and not owner.bases and not any(isinstance(item, ast.FunctionDef) and item.name == "__new__" for item in owner.body):
                 key = self.names.get((owner.lineno, position(self.rows, owner.lineno, owner.col_offset)))
                 if key:
-                    constructors[(self.file, *key)] = (loc, owner.name, False)
+                    constructors[(self.file, *key)] = (loc, owner.name, False, None)
             self.stack.append(node)
             self.generic_visit(node)
             self.stack.pop()
@@ -209,12 +231,93 @@ def analyze(root):
                 mutable_members.add(node.attr)
             self.generic_visit(node)
 
-    for file, (_, tree, rows, tokens) in scripts.items():
-        Declarations(file, rows, tokens).visit(tree)
-        if any(is_main_guard(statement) for statement in tree.body):
-            result["entryPoints"].append(file)
+    def module_target(directory, module):
+        base = directory.joinpath(*module)
+        for candidate in (base / "__init__.py", base.with_suffix(".py") if base.name else base):
+            rel = relative(candidate)
+            if rel in sources:
+                return rel
+        return None
 
-    for file, (script, tree, rows, tokens) in scripts.items():
+    def import_targets(file, level, module, names, from_import):
+        path, project_root = sources[file]
+        search = [Path(folder) for folder in projects[project_root][0]]
+        if level:
+            base = path.parent
+            for _ in range(level - 1):
+                base = base.parent
+            if relative(base) is None:
+                return set(), []
+            search = [base]
+        targets, bindings = set(), []
+        modules = [(module or "", names)] if from_import else [(name, []) for name in names]
+        for dotted, imported in modules:
+            parts = dotted.split(".") if dotted else []
+            for base in search:
+                hits = {target for i in range(1, len(parts) + 1) if (target := module_target(base, parts[:i]))}
+                owner = module_target(base, parts) if parts else sources.get(relative(base / "__init__.py"))
+                if not parts:
+                    owner = relative(owner[0]) if owner else None
+                for name in imported:
+                    child = module_target(base, [*parts, name]) if name != "*" else None
+                    if child:
+                        hits.add(child)
+                    elif owner:
+                        bindings.append((owner, name))
+                if hits or owner:
+                    targets.update(hits)
+                    break
+        return targets, bindings
+
+    discover()
+    for file, sites in imports.items():
+        configuration = configurations_by_file[file]
+        for at, level, module, names, from_import in sites:
+            targets, bindings = import_targets(file, level, module, names, from_import)
+            seen = set()
+            while bindings:
+                owner, name = bindings.pop()
+                if (owner, name) in seen:
+                    continue
+                seen.add((owner, name))
+                route = reexports[owner].get(name)
+                if route:
+                    targets.add(owner)
+                    depth, origin, spelling = route
+                    found, more = import_targets(owner, depth, origin, [spelling], True)
+                    targets.update(found)
+                    bindings.extend(more)
+            result["dependencies"].extend([at, target, "import", configuration] for target in sorted(targets - {file}))
+    if checkpoints:
+        emit("structural", **result)
+
+    jedi_projects = {}
+    static_bindings = {}
+
+    def make_script(file, source=None):
+        path, project_root = sources[file]
+        if project_root not in jedi_projects:
+            jedi_projects[project_root] = jedi.Project(project_root, environment_path=sys.prefix,
+                load_unsafe_extensions=False, sys_path=projects[project_root][0], smart_sys_path=False)
+        if source is None:
+            with tokenize.open(path) as stream:
+                source = stream.read()
+        return jedi.Script(source, path=path, project=jedi_projects[project_root])
+
+    def builtin_static(candidate):
+        at, _, _, decorator = candidate
+        if decorator is None:
+            return True
+        key = (at[0], decorator)
+        if key not in static_bindings:
+            try:
+                binding = make_script(at[0]).goto(*decorator)
+                static_bindings[key] = bool(binding) and all(item.module_name == "builtins" for item in binding)
+            except (ValueError, TypeError, NotImplementedError, RecursionError, OSError):
+                static_bindings[key] = False
+        return static_bindings[key]
+
+    def inspect(file, script, tree, rows, tokens):
         tokens_by_line = defaultdict(list)
         for token in tokens:
             if token.type == tokenize.NAME:
@@ -234,7 +337,7 @@ def analyze(root):
                 for expression in [*node.decorator_list, *node.args.defaults, *filter(None, node.args.kw_defaults)]:
                     self.visit(expression)
                 saved, deferred = self.caller, self.deferred
-                self.caller, self.deferred = scopes[node], False
+                self.caller, self.deferred = location(file, rows, node), False
                 for statement in node.body:
                     self.visit(statement)
                 self.caller, self.deferred = saved, deferred
@@ -275,7 +378,7 @@ def analyze(root):
                     elif key in declarations:
                         candidates.append(declarations[key])
                 if candidates and len(found) == 1 and direct_receiver and not candidates[0][2] and not self.deferred \
-                        and candidates[0][1] not in mutable_members:
+                        and candidates[0][1] not in mutable_members and builtin_static(candidates[0]):
                     result["calls"].append([loc, self.caller, candidates[0][0], kind])
                 elif not external:
                     result["calls"].append([loc, self.caller, None, kind,
@@ -293,10 +396,6 @@ def analyze(root):
                         continue
                     resolved = targets(*token.start)
                     bindings[token.start] = (token.string, resolved)
-                    for item in resolved:
-                        target = relative(item.module_path)
-                        if target in scripts and target != file:
-                            result["dependencies"].append([loc, target, "import", configurations_by_file[file]])
 
                 from_import = isinstance(node, ast.ImportFrom)
                 first = node.names[0]
@@ -311,7 +410,7 @@ def analyze(root):
                     top_level = specifier.split(".", 1)[0]
                     if top_level and not (from_import and node.level) and top_level not in sys.stdlib_module_names:
                         resolved = [*module_bindings, *matched]
-                        if not any(relative(item.module_path) in scripts for item in resolved):
+                        if not any(relative(item.module_path) in sources for item in resolved):
                             package = packages_by_file[file].get(top_level.lower())
                             if not package and any(item.module_path and "site-packages" in Path(item.module_path).parts for item in resolved):
                                 package = top_level
@@ -326,10 +425,67 @@ def analyze(root):
             visit_ImportFrom = visit_Import
 
         Calls().visit(tree)
+
+    def timed_out(_number, _frame):
+        raise FileDeadline
+
+    def budget(name, default, lower, upper):
+        try:
+            return max(lower, min(upper, int(os.environ.get(name, default))))
+        except ValueError:
+            return default
+
+    maximum = budget("COCKPIT_SEMANTIC_MAX_MS", 30_000, 100, 32_000)
+    minimum = budget("COCKPIT_SEMANTIC_MIN_MS", 15_000, 100, maximum)
+    per_file = budget("COCKPIT_SEMANTIC_FILE_MS", 4000, 50, 5000) / 1000
+    deadline = time.monotonic() + min(maximum, max(minimum, len(sources) * 90)) / 1000
+    signal.signal(signal.SIGALRM, timed_out)
+    fields = ("calls", "dependencyIssues", "externalImports", "diagnostics")
+    reason = None
+    for index, (file, (path, _)) in enumerate(sources.items()):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            reason = "deadline"
+            break
+        positions = {key: len(result[key]) for key in fields}
+        failure = None
+        try:
+            signal.setitimer(signal.ITIMER_REAL, min(per_file, remaining))
+            source, tree = parse(path, file)
+            tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
+            inspect(file, make_script(file, source), tree, source.split("\n"), tokens)
+        except FileDeadline:
+            failure = "deadline"
+        except MemoryError:
+            failure = "memory"
+        except Exception:
+            failure = "error"
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+        if failure:
+            for key, offset in positions.items():
+                del result[key][offset:]
+            reason = failure if reason is None or failure == "memory" else reason
+            if failure == "memory":
+                break
+        elif checkpoints:
+            emit("semantic", done=file, **{key: result[key][offset:] for key, offset in positions.items()
+                 if len(result[key]) > offset})
+            for key, offset in positions.items():
+                del result[key][offset:]
+        if failure or (index + 1) % 8 == 0:
+            jedi_projects.clear()
+            jedi.cache.clear_time_caches(delete_all=True)
+            parso.cache.parser_cache.clear()
+    if checkpoints:
+        emit("end", stopReason=reason)
     return result
 
 
 if __name__ == "__main__":
     if jedi.__version__ != "0.19.2" or sys.version_info[:2] != (3, 13):
         sys.exit("Expected Python 3.13 and Jedi 0.19.2")
-    print(json.dumps(analyze(Path(sys.argv[1]).resolve()), ensure_ascii=True))
+    streaming = os.environ.get("COCKPIT_NATIVE_STREAM") == "1"
+    result = analyze(Path(sys.argv[1]).resolve(), streaming)
+    if not streaming:
+        print(json.dumps(result, ensure_ascii=True))

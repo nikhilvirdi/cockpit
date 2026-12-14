@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { languageCoverage, skipReasons, type SkipReason } from './coverage';
-import type { CallableNode, DependencyIssue, DependencyKind, ExternalImport, FunctionGraph, GraphEdge, GraphNode, IndexedLanguage, LanguageCoverage, SourceRange } from './types';
+import type { CallableNode, DependencyIssue, DependencyKind, ExternalImport, FunctionGraph, GraphEdge, GraphNode, IndexedLanguage, LanguageCoverage, SourceRange, TierResult } from './types';
 
 export type NativeLanguage = Exclude<IndexedLanguage, 'cpp'>;
-export type NativeOutput = { bytes: Uint8Array; sourceHashes: ReadonlyMap<string, string> };
+export type NativeOutput = { bytes: Uint8Array; sourceHashes: ReadonlyMap<string, string>; interruption?: TierResult['stopReason'] };
 export type NativeProvider = (root: string, language: NativeLanguage, signal?: AbortSignal) => Promise<NativeOutput | undefined>;
 export const nativeProtocolVersion = 1;
 export const nativeTools: Record<NativeLanguage, string> = {
@@ -43,19 +43,72 @@ export function emptyNative(files: GraphNode[], language: NativeLanguage, messag
   const languages = new Set(files.map(node => node.language ?? language));
   if (!languages.size) languages.add(language);
   return { nodes: files, edges: [], dependencyIssues: [], externalImports: [], functions: { nodes: [], edges: [], moduleCalls: [], unresolved: [], diagnostics: [],
-    coverage: 'unavailable' }, coverage: [...languages].sort().map(name => ({ ...languageCoverage(name, nativeTools[language],
-      files.filter(node => (node.language ?? language) === name).map(node => node.id), new Set(), new Map(), message ? [message] : [], true),
-      ...(failureCode && { failureCode }) })) };
+    coverage: 'unavailable' }, coverage: [...languages].sort().map(name => {
+    const discovered = files.filter(node => (node.language ?? language) === name).map(node => node.id);
+    const tier = tierResult(0, discovered.length, failureCode === 'analyzer_timeout' ? 'deadline' : 'error');
+    return { ...languageCoverage(name, nativeTools[language], discovered, new Set(), new Map(), message ? [message] : [], true),
+      structural: tier, semantic: tier, ...(failureCode && { failureCode }) };
+  }) };
 }
 
-export function readNativeResult(bytes: Uint8Array, language: NativeLanguage) {
-  if (bytes.byteLength > 12 * 1024 * 1024) throw new NativeAnalysisError('analyzer_output_invalid',
+export const nativeResultByteLimit = 12 * 1024 * 1024;
+const streamedTables = ['fileSkips', 'dependencies', 'dependencyIssues', 'externalImports', 'callables', 'calls', 'diagnostics', 'entryPoints'] as const;
+const invalidStream = () => new NativeAnalysisError('analyzer_output_invalid', 'The isolated analyzer returned invalid checkpoints.');
+
+function tierResult(filesDone: number, filesEligible: number, stopReason?: TierResult['stopReason']): TierResult {
+  return { status: (filesDone === filesEligible && !stopReason) ? 'complete' : filesDone ? 'partial' : 'failed',
+    filesDone, filesEligible, ...(stopReason && { stopReason }) };
+}
+
+export function readNativeResult(bytes: Uint8Array, language: NativeLanguage, interruption?: TierResult['stopReason']) {
+  if (bytes.byteLength > nativeResultByteLimit) throw new NativeAnalysisError('analyzer_output_invalid',
     'The isolated analyzer result exceeds the byte limit.');
+  const decoder = new TextDecoder('utf-8', { fatal: true });
   let raw: unknown;
+  let text: string;
   try {
-    raw = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    // An interrupted writer may leave a partial UTF-8 sequence after its last complete checkpoint.
+    text = decoder.decode(interruption ? bytes.subarray(0, bytes.lastIndexOf(10) + 1) : bytes);
   } catch {
     throw new NativeAnalysisError('analyzer_output_invalid', 'The isolated analyzer returned invalid JSON.');
+  }
+  let semanticDone: unknown[] | undefined;
+  let stopReason = interruption;
+  const newline = text.indexOf('\n');
+  if (text.startsWith('{"frame":"structural"')) {
+    if (newline < 0) throw invalidStream();
+    try {
+      const header = JSON.parse(text.slice(0, newline));
+      if (!isObject(header) || header.frame !== 'structural') throw invalidStream();
+      raw = header;
+      semanticDone = [];
+      let ended = false;
+      for (const line of text.slice(newline + 1).split('\n')) {
+        if (!line) continue;
+        const item: unknown = JSON.parse(line);
+        if (!isObject(item) || ended) throw invalidStream();
+        if (item.frame === 'end') {
+          ended = true;
+          if (item.stopReason != null && item.stopReason !== 'deadline' && item.stopReason !== 'memory' && item.stopReason !== 'error') throw invalidStream();
+          stopReason = item.stopReason as TierResult['stopReason'];
+        } else if (item.frame === 'semantic' && typeof item.done === 'string') {
+          semanticDone.push(item.done);
+          for (const key of streamedTables) {
+            if (item[key] == null) continue;
+            const target = rows(header[key]);
+            for (const value of rows(item[key])) target.push(value);
+            header[key] = rows(target);
+          }
+        } else throw invalidStream();
+      }
+      if (!ended && !interruption) throw invalidStream();
+    } catch {
+      throw invalidStream();
+    }
+  } else {
+    if (interruption) throw invalidStream();
+    try { raw = JSON.parse(text); }
+    catch { throw new NativeAnalysisError('analyzer_output_invalid', 'The isolated analyzer returned invalid JSON.'); }
   }
   if (!isObject(raw) || typeof raw.version !== 'number' || typeof raw.tool !== 'string' || !Object.hasOwn(raw, 'files')) {
     throw new NativeAnalysisError('analyzer_output_invalid', 'The isolated analyzer returned an invalid result envelope.');
@@ -64,9 +117,10 @@ export function readNativeResult(bytes: Uint8Array, language: NativeLanguage) {
     throw new NativeAnalysisError('analyzer_version_mismatch',
       'The analyzer protocol or tool version is incompatible. Rebuild or provision an image for this Cockpit version.');
   }
+  if (raw.stopReason === 'deadline' || raw.stopReason === 'memory' || raw.stopReason === 'error') stopReason ??= raw.stopReason;
   return { files: rows(raw.files), fileSkips: rows(raw.fileSkips), packages: rows(raw.packages), callables: rows(raw.callables),
     dependencies: rows(raw.dependencies), dependencyIssues: rows(raw.dependencyIssues), externalImports: rows(raw.externalImports),
-    calls: rows(raw.calls), diagnostics: rows(raw.diagnostics),
+    calls: rows(raw.calls), diagnostics: rows(raw.diagnostics), semanticDone: semanticDone && rows(semanticDone), stopReason,
     partialTypeFiles: Object.hasOwn(raw, 'partialTypeFiles') ? rows(raw.partialTypeFiles) : undefined,
     callSites: isObject(raw.callSites) && typeof raw.callSites.resolved === 'number' && typeof raw.callSites.total === 'number' &&
       Number.isSafeInteger(raw.callSites.resolved) && Number.isSafeInteger(raw.callSites.total) &&
@@ -76,7 +130,7 @@ export function readNativeResult(bytes: Uint8Array, language: NativeLanguage) {
 }
 
 export function normalizeNative(root: string, language: NativeLanguage, files: GraphNode[], output: NativeOutput): NativeGraph {
-  const input = readNativeResult(output.bytes, language);
+  const input = readNativeResult(output.bytes, language, output.interruption);
   const result = emptyNative(files, language);
   const nodes = new Map(files.map(node => [node.id, node]));
   const relationshipModes = new Set<LanguageCoverage['language'] | undefined>();
@@ -309,6 +363,11 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
   }
   if (rejected) for (const file of verified) if (!skipped.has(file)) skipped.set(file, 'unsupported');
   const modes = new Set(result.nodes.map(node => node.language ?? language));
+  const semanticDone = input.semanticDone && new Set(input.semanticDone.filter((file): file is string =>
+    typeof file === 'string' && verified.has(file)));
+  if (semanticDone) for (const file of verified) if (!semanticDone.has(file) && !skipped.has(file)) {
+    skipped.set(file, input.stopReason === 'deadline' ? 'analysis-budget' : 'unsupported');
+  }
   result.coverage = [...modes].sort().map(mode => {
     const files = result.nodes.filter(node => (node.language ?? language) === mode && node.kind !== 'package').map(node => node.id);
     const hasResults = files.some(file => verified.has(file) || skipped.has(file));
@@ -316,10 +375,19 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
     if (!hasResults) messages.push('The analyzer returned no verified source files or skip reasons for this language.');
     else if (!relationshipModes.has(mode)) messages.push('The analyzer completed without finding confirmed relationships in the verified files.');
     const coverage = languageCoverage(mode, nativeTools[language], files, verified, skipped, messages);
+    const eligible = files.filter(file => skipped.get(file) !== 'excluded');
+    const structural = tierResult(eligible.filter(file => verified.has(file) && skipped.get(file) !== 'parse-error').length,
+      eligible.length);
+    const stopReason = input.stopReason ?? (eligible.some(file => skipped.get(file) === 'analysis-budget') ? 'deadline' : undefined);
+    const semantic = tierResult(semanticDone ? eligible.filter(file => semanticDone.has(file)).length : coverage.filesVerified ?? 0,
+      eligible.length, stopReason);
     const filesWithPartialTypes = input.partialTypeFiles && new Set(input.partialTypeFiles.filter((file): file is string =>
       typeof file === 'string' && verified.has(file) && skipped.has(file) && skipped.get(file) !== 'excluded')).size;
-    return { ...coverage, ...(input.callSites && { callSites: input.callSites }),
-      ...(filesWithPartialTypes !== undefined && { filesWithPartialTypes }) };
+    return { ...coverage, structural, semantic, ...(input.callSites && { callSites: input.callSites }),
+      ...(filesWithPartialTypes !== undefined && { filesWithPartialTypes }),
+      status: structural.status === 'failed' ? 'failed' : structural.status === 'complete' && semantic.status === 'complete' &&
+        (!eligible.length || coverage.status === 'complete')
+        ? 'complete' : 'partial' };
   });
   result.functions.coverage = !result.functions.nodes.length && result.coverage.every(item => item.status === 'failed') ? 'unavailable'
     : result.coverage.some(item => item.status === 'partial' || item.status === 'failed') || result.functions.unresolved.length

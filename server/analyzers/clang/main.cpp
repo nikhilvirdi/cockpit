@@ -12,6 +12,7 @@
 #include <llvm/Support/JSON.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <map>
 #include <set>
@@ -279,7 +280,7 @@ static fs::path originalRootFor(const fs::path &root, const fs::path &database, 
 int main(int argc, char **argv) {
   if (argc != 2 || LLVM_VERSION_MAJOR != 19 || LLVM_VERSION_MINOR != 1 || LLVM_VERSION_PATCH != 7) return 64;
   Output out;
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(34);
+  const auto started = std::chrono::steady_clock::now();
   out.root = fs::canonical(argv[1]);
   struct Factory : tooling::FrontendActionFactory {
     Output &out;
@@ -300,6 +301,17 @@ int main(int argc, char **argv) {
       if (file.filename() == "compile_commands.json") databases.push_back(file);
     }
   }
+  auto budget = [](const char *name, long fallback) {
+    const char *value = std::getenv(name);
+    if (!value) return fallback;
+    char *end;
+    long milliseconds = std::strtol(value, &end, 10);
+    return end == value || *end ? fallback : std::clamp(milliseconds, 100L, 34000L);
+  };
+  const auto maximum = budget("COCKPIT_SEMANTIC_MAX_MS", 34000);
+  const auto minimum = std::min(maximum, budget("COCKPIT_SEMANTIC_MIN_MS", 16000));
+  const auto deadline = started + std::chrono::milliseconds(std::clamp(static_cast<long>(work.size()) * 250L, minimum, maximum));
+  bool timedOut = false;
   std::set<fs::path> configured;
   std::map<fs::path, std::string> configurationFiles;
   std::sort(databases.begin(), databases.end());
@@ -338,11 +350,13 @@ int main(int argc, char **argv) {
   }
   if (configured.size() < work.size()) out.diagnostics.insert("Some translation units use Clang defaults because compilation metadata is missing or paths do not match.");
   for (auto &[file, flags] : work) {
+    const auto relative = file.lexically_relative(out.root).generic_string();
     if (std::chrono::steady_clock::now() >= deadline) {
       out.diagnostics.insert("Clang reached its analysis budget before processing every translation unit.");
-      break;
+      out.fileSkips.push_back(json::Array{relative, "analysis-budget"});
+      timedOut = true;
+      continue;
     }
-    const auto relative = file.lexically_relative(out.root).generic_string();
     if (flags == std::vector<std::string>{"--cockpit-ambiguous"}) {
       out.fileSkips.push_back(json::Array{relative, "unsupported"});
       continue;
@@ -416,5 +430,6 @@ int main(int argc, char **argv) {
   llvm::outs() << json::Value(json::Object{{"version", 1}, {"tool", "clang 19.1.7"}, {"files", std::move(files)},
     {"callables", std::move(callables)}, {"dependencies", std::move(out.includes)}, {"calls", std::move(calls)},
     {"dependencyIssues", std::move(out.dependencyIssues)}, {"fileSkips", std::move(out.fileSkips)},
+    {"stopReason", timedOut ? json::Value("deadline") : json::Value(nullptr)},
     {"diagnostics", std::move(diagnostics)}, {"entryPoints", std::move(entryPoints)}}) << "\n";
 }

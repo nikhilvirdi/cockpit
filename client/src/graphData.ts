@@ -3,6 +3,7 @@ import { exclusionKinds, type AnalysisExclusion } from '../../core/src/exclusion
 import { skipReasons } from '../../core/src/coverage';
 import { expandCompactGraph } from '../../core/src/compactGraph';
 import { analysisStages, analysisStream, type AnalysisStage } from '../../core/src/analysisProgress';
+import type { TierResult } from '../../core/src/types';
 
 function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -15,6 +16,14 @@ const readResolution = (value: unknown): EdgeResolution =>
   value === 'resolved' || value === 'unresolved' ? value : 'heuristic';
 const isLanguage = (value: unknown): value is Language =>
   ['javascript', 'typescript', 'python', 'go', 'java', 'c', 'cpp'].some(language => language === value);
+
+function readTier(value: unknown): TierResult | undefined {
+  if (!object(value) || (value.status !== 'complete' && value.status !== 'partial' && value.status !== 'failed') ||
+    !number(value.filesDone) || !number(value.filesEligible) || value.filesDone > value.filesEligible) return;
+  const { status, filesDone, filesEligible, stopReason } = value;
+  return { status, filesDone, filesEligible, ...(stopReason === 'deadline' || stopReason === 'memory' || stopReason === 'error'
+    ? { stopReason } : {}) };
+}
 
 function range(value: unknown): value is SourceRange {
   return object(value) && string(value.file) && number(value.startLine) && number(value.startColumn)
@@ -124,6 +133,8 @@ export function readGraph(value: unknown): GraphData {
       ...(number(item.filesExcluded) && { filesExcluded: item.filesExcluded }),
       ...(number(item.filesSkipped) && { filesSkipped: item.filesSkipped }),
       ...(number(item.edgeCount) && { edgeCount: item.edgeCount }),
+      structural: readTier(item.structural),
+      semantic: readTier(item.semantic),
       ...(object(item.callSites) && number(item.callSites.resolved) && number(item.callSites.total) &&
         item.callSites.resolved <= item.callSites.total && { callSites: { resolved: item.callSites.resolved, total: item.callSites.total } }),
       ...(number(item.filesWithPartialTypes) && { filesWithPartialTypes: item.filesWithPartialTypes }),

@@ -111,8 +111,7 @@ export async function analyzeWorkspace(root: string, options: {
   }
 
 
-  const results: NativeGraph[] = [];
-  for (const [language, files] of groups) {
+  const settled = await Promise.allSettled([...groups].map(async ([language, files]): Promise<NativeGraph> => {
     options.signal?.throwIfAborted();
     options.onStage?.(language);
     let output;
@@ -123,21 +122,23 @@ export async function analyzeWorkspace(root: string, options: {
       const message = error instanceof NativeAnalysisError ||
         (error instanceof Error && !('code' in error) && !error.message.includes(workspace))
         ? error.message : 'The isolated analyzer could not run.';
-      results.push(emptyNative(files, language, message, error instanceof NativeAnalysisError ? error.code : undefined));
-      continue;
+      return emptyNative(files, language, message, error instanceof NativeAnalysisError ? error.code : undefined);
     }
     if (!output) {
-      results.push(emptyNative(files, language,
-        'Configure the Cockpit native analyzer image to analyze this language.', 'image_not_configured'));
-      continue;
+      return emptyNative(files, language,
+        'Configure the Cockpit native analyzer image to analyze this language.', 'image_not_configured');
     }
     try {
-      results.push(normalizeNative(workspace, language, files, output));
+      return normalizeNative(workspace, language, files, output);
     } catch (error) {
-      results.push(emptyNative(files, language, error instanceof NativeAnalysisError ? error.message
-        : 'The isolated analyzer returned an invalid result.', error instanceof NativeAnalysisError ? error.code : 'analyzer_output_invalid'));
+      return emptyNative(files, language, error instanceof NativeAnalysisError ? error.message
+        : 'The isolated analyzer returned an invalid result.', error instanceof NativeAnalysisError ? error.code : 'analyzer_output_invalid');
     }
-  }
+  }));
+  const results = settled.map(item => {
+    if (item.status === 'rejected') throw item.reason;
+    return item.value;
+  });
   options.signal?.throwIfAborted();
   options.onStage?.('build');
   const graph = merge(base, results, failedJs, options.signal);

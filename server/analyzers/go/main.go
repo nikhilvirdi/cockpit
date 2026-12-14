@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"go/ast"
 	"go/parser"
@@ -12,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/mod/modfile"
@@ -33,6 +35,7 @@ type result struct {
 	Diagnostics      []string  `json:"diagnostics"`
 	CallSites        callSites `json:"callSites"`
 	PartialTypeFiles []string  `json:"partialTypeFiles"`
+	StopReason       string    `json:"stopReason,omitempty"`
 }
 
 type callSites struct {
@@ -109,6 +112,7 @@ func main() {
 			b.Line - 1, utf8.RuneCount(bytes[b.Offset-b.Column+1 : b.Offset])}
 	}
 	directories := []string{}
+	eligible := 0
 	workspaces := map[string]string{}
 	diagnostics := map[string]bool{}
 	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
@@ -120,6 +124,9 @@ func main() {
 				return filepath.SkipDir
 			}
 			return nil
+		}
+		if strings.HasSuffix(entry.Name(), ".go") {
+			eligible++
 		}
 		switch entry.Name() {
 		case "go.mod":
@@ -152,6 +159,17 @@ func main() {
 		directories = append(directories, root)
 	}
 	sort.Strings(directories)
+	budget := func(name string, fallback int) int {
+		value, err := strconv.Atoi(os.Getenv(name))
+		if err != nil {
+			return fallback
+		}
+		return max(100, min(34_000, value))
+	}
+	maximum := budget("COCKPIT_SEMANTIC_MAX_MS", 34_000)
+	minimum := budget("COCKPIT_SEMANTIC_MIN_MS", 16_000)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(min(maximum, max(minimum, eligible*90)))*time.Millisecond)
+	defer cancel()
 	seen := map[string]bool{}
 	partial := map[string]bool{}
 	seenCalls := map[string]bool{}
@@ -183,12 +201,19 @@ func main() {
 			mode = "vendor"
 		}
 		env = append(env, "GOFLAGS=-mod="+mode)
-		cfg := &packages.Config{Dir: directory, Fset: fset, Env: env, Mode: packages.LoadAllSyntax | packages.NeedModule,
+		if ctx.Err() != nil {
+			out.StopReason = "deadline"
+			break
+		}
+		cfg := &packages.Config{Context: ctx, Dir: directory, Fset: fset, Env: env, Mode: packages.LoadAllSyntax | packages.NeedModule,
 			ParseFile: func(files *token.FileSet, filename string, src []byte) (*ast.File, error) {
 				tree, err := parser.ParseFile(files, filename, src, parser.SkipObjectResolution)
 				return tree, err
 			}}
 		loaded, err := packages.Load(cfg, patterns...)
+		if ctx.Err() != nil {
+			out.StopReason = "deadline"
+		}
 		if err != nil || len(loaded) == 0 {
 			diagnostics["Go could not load a module or workspace with the installed offline toolchain."] = true
 			continue

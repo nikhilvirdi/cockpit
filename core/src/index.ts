@@ -6,7 +6,7 @@ export { analysisStream } from './analysisProgress';
 export { findDependencyPaths } from './dependencyPaths';
 export { findDependencyImpact } from './dependencyImpact';
 export type { ImpactDepth } from './dependencyImpact';
-export { nativeProtocolVersion, nativeTools, NativeAnalysisError, readNativeResult } from './native';
+export { nativeProtocolVersion, nativeResultByteLimit, nativeTools, NativeAnalysisError, readNativeResult } from './native';
 export type { NativeLanguage, NativeProvider, NativeOutput } from './native';
 export { traceSymbolUsages, getEnclosingScopeName, isTypeOnlyReference } from './symbolUsage';
 export { resolveImportTarget, tryCandidatePath } from './resolver';

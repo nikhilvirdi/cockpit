@@ -62,6 +62,27 @@ export async function testNative() {
     assert.equal(distinct.functionGraph.edges.length, 1);
     assert.deepEqual(distinct.functionGraph.edges[0].sites.map(item => item.signature?.endColumn), [8, 10]);
 
+    const imported = 'value = 1\n';
+    fs.writeFileSync(path.join(root, 'lib.py'), imported);
+    const header = { frame: 'structural', version: 1, tool: 'jedi 0.19.2',
+      files: [['source.py', 'python'], ['lib.py', 'python']],
+      callables: [[leaf, 'leaf', 'function'], [caller, 'call', 'function']],
+      dependencies: [[['source.py', 0, 0, 0, 3], 'lib.py', 'import']] };
+    const frames = [header, { frame: 'semantic', done: 'source.py', calls: [[site, caller, leaf, 'call']] }];
+    const checkpoint = { bytes: Buffer.from(frames.map(frame => JSON.stringify(frame)).join('\n') + '\n{"unflushed"'),
+      sourceHashes: new Map([...output.sourceHashes, ['lib.py', createHash('sha256').update(imported).digest('hex')]]) };
+    for (const interruption of ['deadline', 'memory'] as const) {
+      const partial = await analyzeWorkspace(root, { analyzeNative: async () => ({ ...checkpoint, interruption }) });
+      assert.ok(partial.edges.some(edge => edge.from === 'source.py' && edge.to === 'lib.py'));
+      assert.equal(partial.functionGraph.edges[0].resolution, 'heuristic');
+      assert.equal(partial.languageCoverage![0].status, 'partial');
+      assert.deepEqual(partial.languageCoverage![0].structural, { status: 'complete', filesDone: 2, filesEligible: 2 });
+      assert.deepEqual(partial.languageCoverage![0].semantic, { status: 'partial', filesDone: 1, filesEligible: 2, stopReason: interruption });
+    }
+    const corrupt = await analyzeWorkspace(root, { analyzeNative: async () => checkpoint });
+    assert.equal(corrupt.languageCoverage![0].status, 'failed');
+    fs.unlinkSync(path.join(root, 'lib.py'));
+
     const empty = JSON.parse(output.bytes.toString());
     empty.calls = [];
     const analyzed = await analyzeWorkspace(root, { analyzeNative: async () => ({ ...output, bytes: Buffer.from(JSON.stringify(empty)) }) });
@@ -73,7 +94,7 @@ export async function testNative() {
       const outcome = await analyzeWorkspace(root, { analyzeNative: async () => ({ ...output,
         bytes: Buffer.from(JSON.stringify({ ...empty, fileSkips: [['source.py', reason]] })) }) });
       const coverage = outcome.languageCoverage![0];
-      assert.equal(coverage.status, 'failed');
+      assert.equal(coverage.status, reason === 'excluded' ? 'complete' : reason === 'parse-error' ? 'failed' : 'partial');
       assert.equal(coverage.filesDiscovered, 1);
       assert.equal(coverage.filesAnalyzed, 0);
       assert.equal(coverage.filesVerified, 0);
@@ -119,7 +140,11 @@ export async function testNative() {
     assert.equal(completed.status, 'partial');
     assert.equal(completed.filesVerified, 1);
     assert.equal(completed.filesSkipped, 1);
-    assert.equal((await coverage([])).status, 'failed');
+    const interrupted = await coverage([]);
+    assert.equal(interrupted.status, 'partial');
+    assert.equal(interrupted.structural?.filesDone, 2);
+    assert.equal(interrupted.semantic?.filesDone, 0);
+    assert.equal(interrupted.semantic?.stopReason, 'deadline');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

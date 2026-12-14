@@ -832,6 +832,8 @@ function OverviewList({ projection, onSelect }: { projection: ReturnType<typeof 
 }
 
 function LanguageCoveragePanel({ rows }: { rows: LanguageCoverage[] }) {
+  const count = (value: { filesDone: number; filesEligible: number }) =>
+    `${value.filesDone.toLocaleString()} of ${value.filesEligible.toLocaleString()} files`;
   return <div className="coverage">
     <ul className="coverage-summary" aria-label="Language coverage summary">
       {rows.map(item => {
@@ -840,11 +842,14 @@ function LanguageCoveragePanel({ rows }: { rows: LanguageCoverage[] }) {
         const empty = eligible >= 20 && item.edgeCount === 0;
         const reasons = item.skippedGroups.filter(group => group.reason !== 'excluded').sort((a, b) => b.count - a.count).slice(0, 2);
         return <li key={item.language + ':' + item.root}>
-          <strong>{languageName[item.language]}: {item.callSites
-            ? `${item.callSites.resolved.toLocaleString()} of ${item.callSites.total.toLocaleString()} call sites resolved`
-            : item.filesVerified === undefined
+          <strong>{languageName[item.language]}{item.callSites
+            ? `: ${item.callSites.resolved.toLocaleString()} of ${item.callSites.total.toLocaleString()} call sites resolved`
+            : item.structural ? ` structure: ${count(item.structural)}` : `: ${item.filesVerified === undefined
             ? `${item.filesAnalyzed} of ${item.filesDiscovered} files analyzed in this snapshot`
-            : `${item.filesVerified} of ${eligible} files verified`}</strong>
+            : `${item.filesVerified} of ${eligible} files verified`}`}</strong>
+          {item.semantic && <small>Symbols and calls: {count(item.semantic)}{item.semantic.stopReason === 'deadline'
+            ? ' before the time limit' : item.semantic.stopReason === 'memory' ? ' before the memory limit'
+              : item.semantic.stopReason === 'error' ? ' before an analyzer error' : ''}</small>}
           {item.callSites && <small>{item.filesVerified?.toLocaleString()} of {eligible.toLocaleString()} files verified</small>}
           {reasons.length > 0 && <small>{reasons.map(group => `${skipLabels[group.reason]} (${group.count})`).join(', ')}</small>}
           {(failed || empty) && <p className="coverage-warning" role="alert">
