@@ -1,14 +1,39 @@
-<h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/cockpit-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/images/cockpit-light.svg">
-    <img src="docs/images/cockpit-light.svg" width="160" alt="Cockpit">
-  </picture>
-</h1>
-
-<p align="center">Cockpit turns source code into interactive dependency graphs with links to the code behind each connection.</p>
-
-[![Checks](https://github.com/nikhilvirdi/cockpit/actions/workflows/checks.yml/badge.svg)](https://github.com/nikhilvirdi/cockpit/actions/workflows/checks.yml)
+<div align="center">
+  <p>
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/images/cockpit-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="docs/images/cockpit-light.svg">
+      <img src="docs/images/cockpit-light.svg" width="240" alt="Cockpit">
+    </picture>
+  </p>
+  <p><sub><strong>Trace what a change could touch.</strong></sub></p>
+  <p>
+    <a href="https://github.com/nikhilvirdi/cockpit/actions/workflows/checks.yml?query=branch%3Amain"><img src="https://github.com/nikhilvirdi/cockpit/actions/workflows/checks.yml/badge.svg?branch=main" alt="Checks on main"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2563eb?style=flat-square" alt="MIT license"></a>
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/TypeScript-334155?style=flat-square&amp;logo=typescript&amp;logoColor=white" alt="TypeScript">
+    <img src="https://img.shields.io/badge/React-334155?style=flat-square&amp;logo=react&amp;logoColor=white" alt="React">
+    <img src="https://img.shields.io/badge/Vite-334155?style=flat-square&amp;logo=vite&amp;logoColor=white" alt="Vite">
+    <img src="https://img.shields.io/badge/Node.js-334155?style=flat-square&amp;logo=nodedotjs&amp;logoColor=white" alt="Node.js">
+    <img src="https://img.shields.io/badge/Express-334155?style=flat-square&amp;logo=express&amp;logoColor=white" alt="Express">
+    <img src="https://img.shields.io/badge/Cytoscape.js-334155?style=flat-square" alt="Cytoscape.js">
+    <img src="https://img.shields.io/badge/ELK-334155?style=flat-square" alt="ELK">
+    <img src="https://img.shields.io/badge/Shiki-334155?style=flat-square" alt="Shiki">
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/ts--morph-334155?style=flat-square" alt="ts-morph">
+    <img src="https://img.shields.io/badge/Jedi-334155?style=flat-square" alt="Jedi">
+    <img src="https://img.shields.io/badge/go%2Fpackages-334155?style=flat-square&amp;logo=go&amp;logoColor=white" alt="go/packages">
+    <img src="https://img.shields.io/badge/JavaParser-334155?style=flat-square" alt="JavaParser">
+    <img src="https://img.shields.io/badge/Clang%20LibTooling-334155?style=flat-square&amp;logo=llvm&amp;logoColor=white" alt="Clang LibTooling">
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/Docker-334155?style=flat-square&amp;logo=docker&amp;logoColor=white" alt="Docker">
+    <img src="https://img.shields.io/badge/Playwright-334155?style=flat-square" alt="Playwright">
+    <img src="https://img.shields.io/badge/GitHub%20Actions-334155?style=flat-square&amp;logo=githubactions&amp;logoColor=white" alt="GitHub Actions">
+  </p>
+</div>
 
 ## Screenshots
 
