@@ -1,6 +1,12 @@
-# Cockpit
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/cockpit-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/cockpit-light.svg">
+    <img src="docs/images/cockpit-light.svg" width="160" alt="Cockpit">
+  </picture>
+</h1>
 
-Cockpit turns source code into interactive dependency graphs with links to the code behind each connection.
+<p align="center">Cockpit turns source code into interactive dependency graphs with links to the code behind each connection.</p>
 
 [![Checks](https://github.com/nikhilvirdi/cockpit/actions/workflows/checks.yml/badge.svg)](https://github.com/nikhilvirdi/cockpit/actions/workflows/checks.yml)
 
