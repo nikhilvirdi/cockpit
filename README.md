@@ -114,11 +114,52 @@ Madge compares file dependencies between selected source files. The Go compariso
 
 The [pinned repository corpus](server/test/corpus.json) checks file and edge counts, coverage, and applicable reference comparisons.
 
+## Tested on real repositories
+
+Measurements used Windows 11 Home Single Language build 26300, an Intel Core i5-13420H with 12 logical processors, 15.63 GiB of RAM, and Docker Desktop's Linux engine for native analysis.
+
+Structural and semantic counts show files processed in each tier. Verified counts also reflect unresolved imports, compiler errors, and other coverage gaps. File and call edge counts are shown as resolved / heuristic. A blank cell means the corresponding value was not recorded. Timings describe different runs and workloads.
+
+| Repository and revision | Languages | Supported files | Coverage | File edges | Call edges | Wall time | Peak memory | Outcome |
+| --- | --- | ---: | --- | ---: | ---: | --- | --- | --- |
+| p-limit `a8a6fbe` | JavaScript, TypeScript | 5 | Verified JS 2/4, TS 0/1 | 1 / 3 | 34 / 0 | 1.00 s ZIP | 329 MiB Node | The JavaScript graph includes a heuristic path. The TypeScript declaration had unresolved symbols. |
+| ufo `f06c800` | TypeScript | 7 eligible | Verified TS 7/7 | 17 / 0 | 96 / 3 | 0.60 s ZIP | 208 MiB Node | All configured TypeScript files verified. Configuration excluded 14 TS files and one JS file. |
+| chi `7a71d40` | Go | 91 | Structural 37/91, semantic 36/91, verified 36/91 | 6 / 0 | 127 / 0 | 5.30 s ZIP | 121 MiB Node, 597 MiB native | The comparable package pair matched. Offline loading and compiler errors limited coverage. |
+| ItsDangerous `672971d` | Python | 15 | Structural 15/15, semantic 15/15, verified 7/15 | 0 / 37 | 0 / 38 | 9.32 s ZIP | 109 MiB Node, 100 MiB native | Both tiers processed all files. Eight files still had unresolved symbols. |
+| JSON-java `66163bf` | Java | 86 | Structural 86/86, semantic 86/86, verified 61/86 | 93 / 142 | 0 / 1,724 | 6.37 s ZIP | 180 MiB Node, 261 MiB native | Both tiers finished. Some imports and types needed more source or classpath context. |
+| inih `523093e` | C, C++ | 14 | C structural 9/10, semantic 0/10, verified 0/10. C++ structural 4/4, semantic 1/4, verified 1/4 | 13 / 0 | 22 / 0 | 2.23 s ZIP | 110 MiB Node, 132 MiB native | Fallback settings recovered includes, but missing compile commands limited verification. |
+| NestJS `f4ec6fd` | TypeScript, JavaScript | 2,390 | Verified TS 1,036/2,218 eligible | 5,773 / 851 | 11,008 / 923 | 55.51 / 58.51 s GitHub, cold / warm | Node 1,740.6 / 1,773.9 MiB with observer, Chromium renderer 454.5 / 458.5 MiB | The snapshot reopened offline. Unresolved calls and root aliases still limit confidence. |
+| SQLAlchemy `c3c8a1f` | Python | 681 | Structural 678/680, semantic 0/680 in Chromium | 0 / 9,843 | 0 / 0 | 77.95 s folder | 502.7 MiB Node, 113.1 MiB native | Structure survived. The semantic budget ran out before any file completed that tier. |
+| Prometheus `d1b193e` | Go, TypeScript, JavaScript, Python | 1,056 | Verified Go 15/784 | 1,701 / 0 | 931 / 16 | 50.39 / 47.64 s GitHub, cold / warm | Node 563.7 / 611.4 MiB, native 616.8 / 568.7 MiB, Chromium renderer 258.2 / 282.1 MiB | The overview rendered and comparable offline Go imports matched. Most Go files remained unverified. |
+| Guava `c4f943c` | Java, JavaScript | 3,209 | Java structural 3,207/3,207, semantic 31/3,207 | 6,107 / 0 | 0 / 0 | 112.83 s checkout | 153.4 MiB native | The Java structure survived. The deadline ended semantic analysis before any concrete call edge was recorded. |
+| curl `b7510ab`, without compile commands | C, C++, Python | 1,174 | Verified C 174/1,116, C++ 0/2, Python 0/56 | 1,818 / 0 | 0 / 0 | 99.11 s folder | | Fallback settings recovered includes and yielded no call edges. |
+| curl `b7510ab`, with compile commands | C, C++, Python | 1,175 | Verified C 304/1,117, C++ 0/2, Python 0/56 | 1,275 / 0 | 4,550 / 0 | 99.65 s folder | | One Linux build configuration yielded resolved calls. Other build options were outside this result. |
+| es-toolkit `b8fdd54`, library source | TypeScript | 567 | Verified 567/567 | 1,307 / 0 | 515 / 215 | 3.988 s gallery analysis | | The shipped example verified all files under `src`. Tests and tooling were outside its scope. |
+| ASTRA-NET `43d7894` | TypeScript, JavaScript | 239 source and configuration inputs | 67 TS files analyzed, 0 JS files analyzed | Split unavailable | Split unavailable | | GitHub returned HTTP 200 with 223 graph files, 520 file edges, and 1,963 call edges. |
+| Caddy `23ef0d1` | Go, JavaScript | 431 | Go structural 211/429, semantic 6/429, verified 6/429. JS verified 2/2 | 434 / 0 | 407 / 0 | 36.681 s gallery analysis | | The graph contained local relationships. Offline dependency gaps kept it out of the gallery. |
+| Apache Commons Lang `db55c3e` | Java | 668 | Structural 668/668, semantic 281/668, verified 255/668 | 754 / 282 | 0 / 3,548 | 50.479 s gallery analysis | | Structure completed. Semantic coverage and the single-node opening view fell below the gallery bar. |
+
+The corpus edges and coverage are from the 15 December 2026 verification. Its ZIP timings and memory peaks come from a separate 13 December profile and may be stale. The NestJS, Prometheus, and paired curl browser results are 13 to 14 December captures from before the native checkpoint and scheduling changes. The SQLAlchemy and Guava rows use the 14 December checkpoint captures. The gallery measurements and ASTRA-NET GitHub run are from 15 December.
+
+In separate curl GitHub captures without a compilation database, peak memory was 177.6 / 174.8 MiB for Node, 212.4 / 214.3 MiB for native analysis, and 171.8 / 186.3 MiB for the Chromium renderer, cold / warm. Both captures returned 1,913 resolved include edges and zero call edges.
+
+In a separate 15 December clean-checkout smoke run without Docker, the included TypeScript fixture showed five dependency edges and the p-limit snapshot showed a one-hop heuristic path. The browser check took 3.326 s and the whole smoke run took 22.33 s.
+
+**JavaScript and TypeScript.** ufo and the scoped es-toolkit example verified every eligible TypeScript file. NestJS and ASTRA-NET show how project configuration and larger workspaces can leave gaps, and NestJS root aliases account for heuristic file edges.
+
+**Python.** ItsDangerous completed both tiers while some files still had unresolved symbols. SQLAlchemy shows that the source-level graph can survive when the semantic pass exhausts its budget.
+
+**Go.** The chi and Prometheus package comparisons cover the local relationships visible to both tools. Caddy shows that offline dependencies can leave most source files outside verified coverage even when the graph contains useful edges.
+
+**Java.** JSON-java completed both tiers, with lower verification where classpath context was incomplete. Guava and Commons Lang retained structure under the semantic deadline. Commons Lang still returned heuristic calls in its completed portion.
+
+**C and C++.** Inih retained include evidence under fallback settings. The curl comparison shows how a matching compilation database improves C call evidence, while C++ files in that workspace remained unverified.
+
 ## Performance and memory
 
-In Windows measurements, the pinned NestJS workspace took about 48 to 50 seconds for the analysis pipeline before browser layout. A separate profile put peak Node memory near 1.2 GiB and warm Chromium JavaScript heap near 235 MiB. Allow additional memory for the operating system, the browser process, and any running native analyzers. The default native configuration permits two concurrent containers at 1 GiB each. Small fixture results are not a sizing guide for a large monorepo.
+A separate NestJS profile measured a cold peak of 1,225.8 MiB Node RSS and 194.5 MiB Chromium JavaScript heap after the symbol indexing change. The warm profile measured 1,223.1 MiB Node RSS and 234.6 MiB Chromium JavaScript heap. Allow additional memory for the operating system, the rest of the browser, and native analyzers. Small fixture results are not a sizing guide for a large monorepo.
 
-Start with **Overview** on large results. It groups directories before drawing the graph, and search and queries continue to use the full analysis when the canvas reaches its limits.
+The directory overview groups large results before drawing the graph. Search and queries continue to use the full analysis when the canvas reaches its limits.
 
 ## Limitations
 
