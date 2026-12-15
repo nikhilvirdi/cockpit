@@ -11,7 +11,7 @@ export interface ExportOptions {
 }
 
 export function sanitizeFilename(name: string): string {
-  // eslint-disable-next-line no-control-regex
+  // eslint-disable-next-line no-control-regex -- Strip control characters from download filenames.
   const clean = name.replace(/[<>:"/\\|?*\x00-\x1F]/g, '-').replace(/\s+/g, '-').replace(/-+/g, '-');
   return clean.replace(/^-|-$/g, '') || 'graph';
 }

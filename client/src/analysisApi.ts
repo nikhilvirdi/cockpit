@@ -54,7 +54,8 @@ function count(value: unknown): value is number {
 }
 
 function relativePath(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 384 && !/[\\:\u0000-\u001f\u007f]/.test(value) &&
+  return typeof value === 'string' && value.length <= 384 && !/[\\:]/.test(value) &&
+    ![...value].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) &&
     value.split('/').every(part => part && part !== '.' && part !== '..');
 }
 

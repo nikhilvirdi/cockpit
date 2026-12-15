@@ -4,6 +4,7 @@ const { EXCLUDED_DIRECTORIES, isAnalysisInput } = require('@cockpit/core');
 const { CockpitError } = require('./errors');
 
 function safeRelative(file) {
+  // eslint-disable-next-line no-control-regex -- Keep control characters out of public error details.
   return file.length <= 384 && !/[\\:\x00-\x1f\x7f]/.test(file) &&
     file.split('/').every(part => part && part !== '.' && part !== '..');
 }

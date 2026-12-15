@@ -25,8 +25,6 @@ import { topFanIn } from './orientation';
 import { applyTheme, getStoredTheme, type Theme } from './theme';
 import { isTestPath } from './testFiles';
 import { readSnapshotFile, snapshotName, SnapshotValidationError, type LoadedSnapshot, type SnapshotMetadata } from './snapshot';
-import { demo } from './demo';
-import readme from '../../README.md?raw';
 import './App.css';
 
 const GraphCanvas = lazy(() => import('./components/GraphCanvas'));
@@ -40,10 +38,10 @@ const skipLabels = {
   'no-compile-db': 'Missing compile commands', unsupported: 'Unsupported or unverified',
   'unresolved-symbols': 'Unresolved symbols', 'analysis-budget': 'Analysis budget reached', 'analyzer-failed': 'Analyzer failed',
 };
-// The README table is the source of truth for both documented and displayed tiers.
-const tierSection = readme.split('<!-- cockpit-language-tiers -->')[1]?.split('<!-- /cockpit-language-tiers -->')[0] ?? '';
-const languageTiers = new Map([...tierSection.matchAll(/^\| ([^|]+) \| (Stable|Experimental) \|/gm)]
-  .map(([, language, tier]) => [language, tier]));
+const languageTiers: Record<LanguageCoverage['language'], 'Stable' | 'Experimental'> = {
+  javascript: 'Stable', typescript: 'Stable', python: 'Stable', go: 'Stable',
+  java: 'Experimental', c: 'Experimental', cpp: 'Experimental',
+};
 const analysisMessage = {
   github: 'Cloning and analyzing repository…',
   folder: 'Analyzing local folder…',
@@ -543,7 +541,6 @@ export default function App() {
   }
 
   function analyzeGithub(url: string) {
-    if (demo) return;
     const segments = url.split('/').filter(Boolean);
     const label = segments[segments.length - 1]?.replace(/\.git$/, '') || 'repository';
     return runAnalysis({ mode: 'github', label, run: (signal, onStage) => analyze(fetch('/api/analyze', {
@@ -570,7 +567,7 @@ export default function App() {
   }
 
   async function pickFolder() {
-    if (demo || activeRequest.current || pickingFolder.current) return;
+    if (activeRequest.current || pickingFolder.current) return;
     const picker = (window as Window & {
       showDirectoryPicker?: (options: { mode: 'read' }) => Promise<FolderHandle>;
     }).showDirectoryPicker;
@@ -597,7 +594,6 @@ export default function App() {
   }
 
   function folderChanged(event: ChangeEvent<HTMLInputElement>) {
-    if (demo) return;
     const files = event.currentTarget.files;
     if (!files?.length || activeRequest.current || pickingFolder.current) return;
     const name = files[0].webkitRelativePath.split('/')[0] || 'Local folder';
@@ -646,11 +642,11 @@ export default function App() {
 
   return (
     <div className="app-container">
-      {!demo && <input ref={element => {
+      <input ref={element => {
         input.current = element;
         element?.setAttribute('webkitdirectory', '');
       }} type="file" multiple hidden
-        aria-label="Select a local project folder" onChange={folderChanged} />}
+        aria-label="Select a local project folder" onChange={folderChanged} />
       <input ref={snapshotInput} type="file" hidden accept=".json,application/json"
         aria-label="Select a Cockpit snapshot" onChange={importChanged} />
       {interruption && <div className={'error-notice' + (interruption.canceled ? ' canceled' : '')} role={interruption.canceled ? 'status' : 'alert'}>
@@ -919,7 +915,7 @@ function LanguageCoveragePanel({ rows }: { rows: LanguageCoverage[] }) {
       <div className="coverage-body"><ul className="evidence-list">
         {rows.map(item => <li key={item.language + ':' + item.root}>
           <strong>{languageName[item.language]} · {item.status}</strong>
-          <small>{languageTiers.get(languageName[item.language])}</small>
+          <small>{languageTiers[item.language]}</small>
           <code>{item.root} · {item.analyzer}</code>
           {item.filesVerified !== undefined && <p>{item.filesDiscovered} discovered, {item.filesExcluded} excluded, {item.filesSkipped} skipped</p>}
           {item.skippedGroups.map(group => <div key={group.reason}>

@@ -23,6 +23,7 @@ function outputPath(entry, target, directory) {
     status: 413, message: 'A ZIP entry exceeds the maximum path depth.'
   });
   if ((type !== 0 && type !== (directory ? 0o040000 : 0o100000))
+    // eslint-disable-next-line no-control-regex -- Reject control characters in archive names.
     || parts.some(part => !part || /[. ]$|[<>:"|?*\x00-\x1f]/.test(part)
       || /^(con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])(?:[ .]|$)/i.test(part))) {
     throw new CockpitError('unsafe_archive');

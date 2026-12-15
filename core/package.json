@@ -7,11 +7,10 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc",
-    "test": "tsx test/run-all.ts",
-    "test:run": "tsx scripts/test-run.ts"
+    "test": "tsx test/run-all.ts"
   },
   "dependencies": {
-    "ts-morph": "^25.0.1"
+    "ts-morph": "^28.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.13.1",

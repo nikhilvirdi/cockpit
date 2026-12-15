@@ -1,10 +1,6 @@
-# Local records
-/.internal/
-
 # Dependencies and build output
 node_modules/
 dist/
-dist-demo/
 dist-ssr/
 build/
 *.tsbuildinfo
@@ -42,12 +38,3 @@ Desktop.ini
 *.ntvs*
 *.njsproj
 *.sw?
-
-# Local tooling
-.agents/
-.claude/
-.codex/
-.cursor/
-.github/copilot-instructions.md
-AGENTS.md
-CLAUDE.md

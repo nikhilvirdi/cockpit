@@ -7,11 +7,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "build:demo": "tsc -b && vite build --mode demo",
-    "lint": "oxlint",
     "test": "tsx --test test/graphView.test.ts test/graphExport.test.ts test/languageColors.test.ts test/testFiles.test.ts test/themeIcons.test.ts test/sourceHighlighting.test.ts test/snapshot.test.ts test/analysisApi.test.ts",
     "test:browser": "node --test test/explorer.test.mjs",
-    "test:demo": "tsx --test test/demo.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -28,7 +25,6 @@
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^6.1.1",
-    "oxlint": "^1.81.0",
     "playwright": "^1.64.0",
     "tsx": "^4.19.3",
     "typescript": "~6.0.2",

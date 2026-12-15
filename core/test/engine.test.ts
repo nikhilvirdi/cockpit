@@ -6,15 +6,8 @@ import { analyzeDependencyGraph, buildDependencyGraph } from '../src';
 
 function runTests() {
   const fixturePath = path.resolve(__dirname, 'fixtures/sample-project');
-  console.log(`Running engine tests against fixture: ${fixturePath}`);
 
   const graph = buildDependencyGraph(fixturePath);
-
-  console.log('Discovered nodes:');
-  graph.nodes.forEach(n => console.log(`  - ${n.id} (${n.path})`));
-
-  console.log('\nDiscovered edges:');
-  graph.edges.forEach(e => console.log(`  - ${e.from} -> ${e.to}`));
 
   // 1. Verify JSON shape
   assert.ok(Array.isArray(graph.nodes), 'graph.nodes must be an array');
@@ -73,7 +66,6 @@ function runTests() {
   assert.equal(dynEdge.evidence?.length, 1);
   assert.equal(dynEdge.evidence[0].file, 'src/index.ts');
 
-  console.log('\nAll assertions passed successfully! ✓');
 }
 
 runTests();

@@ -8,7 +8,7 @@ import { analyzeWorkspace, NativeAnalysisError } from '../src';
 export async function testNative() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-json-'));
   try {
-    const content = 'def leaf(): pass\r\ndef call(): return "🚀" and leaf()\r\n';
+    const content = 'def leaf(): pass\r\ndef call(): return "𐐀" and leaf()\r\n';
     fs.writeFileSync(path.join(root, 'source.py'), content);
     const leaf = ['source.py', 0, 0, 0, 16];
     const caller = ['source.py', 1, 0, 1, 33];

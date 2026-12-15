@@ -12,7 +12,8 @@ import { promisify } from 'node:util';
 
 const require = createRequire(import.meta.url);
 const app = require('../../server/src');
-const express = createRequire(require.resolve('../../server/package.json'))('express');
+const requireServer = createRequire(require.resolve('../../server/package.json'));
+const express = requireServer('express');
 const fixture = fileURLToPath(new URL('../../core/test/fixtures/function-project/', import.meta.url));
 const cycles = fileURLToPath(new URL('../../core/test/fixtures/analysis-project/', import.meta.url));
 const mixed = fileURLToPath(new URL('../../core/test/fixtures/multilang/', import.meta.url));
@@ -287,11 +288,11 @@ test('the overview groups root files and packages before using a ranked list', a
 
 test('measure the pinned and synthetic directory layouts', {
   skip: !extended || !native || !process.env.COCKPIT_OVERVIEW_BENCHMARK,
-  timeout: 120_000,
+  timeout: 240_000,
 }, async t => {
   const corpus = require('../../server/test/corpus.json');
   const { checkout } = require('../../server/scripts/check-corpus');
-  const { syntheticBundle } = require('../../server/scripts/measure-performance');
+  const AdmZip = requireServer('adm-zip');
   const largest = [...corpus].sort((a, b) => b.expected.files - a.expected.files)[0];
   const temp = await mkdtemp(join(tmpdir(), 'cockpit-overview-benchmark-'));
   t.after(() => rm(temp, { recursive: true, force: true, maxRetries: 3 }));
@@ -300,7 +301,16 @@ test('measure the pinned and synthetic directory layouts', {
   const syntheticZip = join(temp, 'synthetic.zip');
   await checkout(largest, checkoutPath);
   await promisify(execFile)('git', ['archive', '--format=zip', '-o', pinnedZip, 'HEAD'], { cwd: checkoutPath });
-  syntheticBundle(syntheticZip);
+  const sample = new AdmZip();
+  sample.addFile('tsconfig.json', Buffer.from(JSON.stringify({ include: ['src/**/*.ts'] })));
+  for (let group = 0; group < 100; group++) {
+    for (let file = 0; file < 20; file++) {
+      const code = file === 0 ? 'export function step() { return 1; }\n'
+        : `import { step as previous } from './file-${file - 1}';\nexport function step(): number { return previous() + 1; }\n`;
+      sample.addFile(`src/group-${group}/file-${file}.ts`, Buffer.from(code));
+    }
+  }
+  sample.writeZip(syntheticZip);
 
   for (const [name, archive, expectedFiles] of [[largest.repo, pinnedZip, largest.expected.files], ['synthetic', syntheticZip, 2000]]) {
     const form = new FormData();
@@ -678,6 +688,8 @@ test('canceling the directory picker keeps the result until a folder is selected
   assert.equal(await loading.locator('.sr-only').textContent(), 'Analyzing local folder…');
   assert.deepEqual((await canvasState(page)).nodes.map(node => node.id), ['previous.ts']);
   await page.evaluate(() => window.finishFolderScan());
+  await page.waitForFunction(() => document.querySelector('.graph-surface')?._cyreg?.cy.nodes()
+    .some(node => node.data('canonicalId') === 'selected.ts'));
   await arranged(page);
   assert.deepEqual((await canvasState(page)).nodes.map(node => node.id), ['selected.ts']);
   assert.equal(await loading.count(), 0);
@@ -1227,11 +1239,13 @@ test('public GitHub ingestion returns both graphs', { skip: !extended || !proces
 
 test('theme toggle, persistence and style application', async t => {
   const { page, errors } = await open(t);
+  const logo = page.getByRole('img', { name: 'Cockpit', exact: true });
   await chooseFolder(page, cycles);
   await arranged(page);
 
   // Default is dark
   assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), 'dark');
+  assert.equal(await logo.getAttribute('src'), '/cockpit.svg');
   const darkNodeBg = await page.evaluate(() => {
     const cy = document.querySelector('.graph-surface')._cyreg.cy;
     return cy.nodes()[0].pstyle('background-color').strValue;
@@ -1253,6 +1267,7 @@ test('theme toggle, persistence and style application', async t => {
   assert.equal(await sunBtn.getAttribute('aria-pressed'), 'true');
   assert.equal(await moonBtn.getAttribute('aria-pressed'), 'false');
   assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), 'light');
+  assert.equal(await logo.getAttribute('src'), '/cockpit-light.svg');
   assert.equal(await page.evaluate(() => localStorage.getItem('cockpit-theme')), 'light');
 
   const lightNodeBg = await page.evaluate(() => {

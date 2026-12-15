@@ -96,7 +96,7 @@ export function sourceRangeKey(range: SourceRange): string {
   return JSON.stringify([range.file, range.startLine, range.startColumn, range.endLine, range.endColumn]);
 }
 
-export type AnalysisSource = { kind: 'github'; url: string; commit: string } | { kind: 'upload' };
+type AnalysisSource = { kind: 'github'; url: string; commit: string } | { kind: 'upload' };
 
 export interface CallableNode {
   id: string;
@@ -115,7 +115,7 @@ export interface CallEvidence {
   signature?: SourceRange;
 }
 
-export type InvocationKind = 'call' | 'construct';
+type InvocationKind = 'call' | 'construct';
 
 export interface FunctionCallEdge extends EdgeProvenance {
   id: string;

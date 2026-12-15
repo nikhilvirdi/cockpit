@@ -54,7 +54,9 @@ export default function CopyButton({ text, label, title, className = 'copy-butto
       title={copied ? 'Copied!' : title || `Copy ${text}`}
     >
       {copied ? (
-        <span className="copy-check" aria-hidden="true">✓</span>
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="m3 8 3 3 7-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
       ) : (
         <svg
           className="copy-icon"

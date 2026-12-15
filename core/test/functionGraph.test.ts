@@ -126,7 +126,7 @@ try {
   fs.writeFileSync(path.join(temp, 'dep.js'), 'export function work() { return 1; }\n');
   fs.writeFileSync(path.join(temp, 'unicode.js'), [
     "import { work as café } from '@dep';",
-    "export function 測試() { const s = '🧪'; café(); café(); }",
+    "export function 測試() { const s = '𐐀'; café(); café(); }",
     ''
   ].join('\r\n'));
   const output = analyzeDependencyGraph(buildDependencyGraph(temp));

@@ -4,7 +4,6 @@ import type { ViewNode } from '../graphView';
 import type { Theme } from '../theme';
 import SunIcon, { type SunIconHandle } from './icons/SunIcon';
 import MoonIcon, { type MoonIconHandle } from './icons/MoonIcon';
-import { demo } from '../demo';
 
 interface Props {
   theme: Theme;
@@ -58,15 +57,12 @@ export default function Sidebar({
   return (
     <aside className="explorer-sidebar" aria-label="Repository and graph navigation">
       <div className="sidebar-header">
-        <img src={import.meta.env.BASE_URL + 'cockpit.svg'} alt="Cockpit" className="sidebar-logo" />
+        <img src={theme === 'light' ? '/cockpit-light.svg' : '/cockpit.svg'} alt="Cockpit" className="sidebar-logo" />
       </div>
 
       <div className="source-controls">
         <div className="source-body">
-          {demo && <p className="demo-banner" role="note">
-            Open a saved Cockpit snapshot to explore its graph. New repository analysis is unavailable here.
-          </p>}
-          {!demo && <><div className="segmented" role="group" aria-label="Source type">
+          <div className="segmented" role="group" aria-label="Source type">
             <button type="button" aria-pressed={inputMode === 'github'} onClick={() => onInputMode('github')}>GitHub</button>
             <button type="button" aria-pressed={inputMode === 'folder'} onClick={() => onInputMode('folder')}>Local folder</button>
           </div>
@@ -81,7 +77,7 @@ export default function Sidebar({
           </form>
           {inputMode === 'folder' && (
             <button className="primary-button" type="button" disabled={loading} onClick={onFolder}>Select folder</button>
-          )}</>}
+          )}
           <button type="button" className="quiet-button" disabled={loading} onClick={onImport}>Import snapshot</button>
         </div>
       </div>

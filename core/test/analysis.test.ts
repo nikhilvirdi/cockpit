@@ -4,7 +4,6 @@ import { buildDependencyGraph, analyzeDependencyGraph, detectCycles } from '../s
 
 function runAnalysisTests() {
   const fixturePath = path.resolve(__dirname, 'fixtures/analysis-project');
-  console.log(`Running graph analysis tests against: ${fixturePath}`);
 
   const rawGraph = buildDependencyGraph(fixturePath);
   const graph = analyzeDependencyGraph(rawGraph, { rootDir: fixturePath });
@@ -12,7 +11,6 @@ function runAnalysisTests() {
   const { analysis } = graph;
 
   // Cycle detection assertions
-  console.log(`Detected cycles:`, analysis.cycles);
   assert.deepStrictEqual(analysis.cycles, [
     ['src/cycle/node1.ts', 'src/cycle/node2.ts'],
     ['src/services/serviceA.ts', 'src/services/serviceB.ts', 'src/services/serviceC.ts']
@@ -30,7 +28,6 @@ function runAnalysisTests() {
     { from: 'a', to: 'b' }, { from: 'b', to: 'a' }, { from: 'b', to: 'c' }, { from: 'c', to: 'b' },
   ]), [['a', 'b', 'c']]);
 
-  console.log('\nAll analysis assertions passed successfully! ✓');
 }
 
 runAnalysisTests();

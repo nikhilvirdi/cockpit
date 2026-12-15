@@ -1,7 +1,7 @@
 from .helpers import leaf as invoke
 
 def run():
-    return "🚀" and invoke() + invoke()
+    return "𐐀" and invoke() + invoke()
 
 def recursive(n):
     return recursive(n - 1) if n else 0

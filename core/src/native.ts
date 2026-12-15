@@ -184,6 +184,7 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
       if (language === 'java') {
         if (position <= row.length && !/[\uDC00-\uDFFF]/.test(row[position] ?? '')) return position;
       } else {
+        // eslint-disable-next-line no-control-regex -- ASCII uses one code unit per code point.
         if (/^[\x00-\x7f]*$/.test(row)) return position <= row.length ? position : undefined;
         let codeUnits = 0, points = 0;
         for (const point of row) {
@@ -404,6 +405,7 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
 }
 
 function cleanDiagnostic(message: string): string {
+  // eslint-disable-next-line no-control-regex -- Remove control characters before displaying diagnostics.
   return message.slice(0, 300).replace(/[\x00-\x1f]/g, ' ')
     .replace(/(^|[\s("'=])(?:[a-z]:[\\/]|\/)[^\s]+/gi, '$1[path]');
 }

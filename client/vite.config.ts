@@ -32,34 +32,15 @@ function compressCppGrammar(): Plugin {
   }
 }
 
-function demoPage(): Plugin {
-  const policy = [
-    "default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'",
-    "connect-src 'self'", "worker-src 'self' blob:", "img-src 'self' data: blob:", "font-src 'self'",
-    "base-uri 'none'", "form-action 'none'",
-  ].join('; ')
-  return {
-    name: 'cockpit-static-demo',
-    transformIndexHtml(html) {
-      return {
-        html: html.replace(/^\s*<link[^>]+https:\/\/fonts\.(?:googleapis|gstatic)\.com[^>]*>/gm, ''),
-        tags: [{ tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: policy }, injectTo: 'head-prepend' }],
-      }
-    },
-  }
-}
-
-export default defineConfig(({ mode }) => ({
-  base: mode === 'demo' ? './' : '/',
-  build: { outDir: mode === 'demo' ? 'dist-demo' : 'dist' },
-  plugins: [react(), compressCppGrammar(), ...(mode === 'demo' ? [demoPage()] : [])],
+export default defineConfig({
+  plugins: [react(), compressCppGrammar()],
   server: {
     port: 5173,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:' + Number(process.env.PORT || 4000),
+        target: process.env.COCKPIT_BACKEND_URL || `http://127.0.0.1:${process.env.PORT || '4000'}`,
         changeOrigin: true
       }
     }
   }
-}))
+})

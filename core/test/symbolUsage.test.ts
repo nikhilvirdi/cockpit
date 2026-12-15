@@ -5,7 +5,6 @@ import { buildDependencyGraph, analyzeDependencyGraph, traceSymbolUsages, type G
 
 function runSymbolUsageTests() {
   const fixturePath = path.resolve(__dirname, 'fixtures/symbol-project');
-  console.log(`Running symbol usage precision tests against: ${fixturePath}`);
 
   const rawGraph = buildDependencyGraph(fixturePath);
   const graph = analyzeDependencyGraph(rawGraph, { rootDir: fixturePath });
@@ -15,12 +14,6 @@ function runSymbolUsageTests() {
   assert.ok(Array.isArray(graph.symbolUsage), 'symbolUsage must be an array');
 
   const { symbolUsage } = graph;
-  console.log(`Discovered ${symbolUsage.length} symbol usages:`);
-  for (const usage of symbolUsage) {
-    console.log(
-      `  - ${usage.importedSymbol} from ${usage.fromFile} used in ${usage.usedInFile} at line ${usage.line} in scope "${usage.usedInScope}" (typeOnly: ${usage.typeOnly})`
-    );
-  }
 
   // 2. Validate total count
   assert.strictEqual(symbolUsage.length, 5, 'Should detect exactly 5 symbol usages in the fixture');

@@ -10,15 +10,17 @@
   ],
   "scripts": {
     "build": "npm --workspace=core run build && npm --workspace=client run build",
-    "build:demo": "npm --workspace=client run build:demo",
     "test": "npm --workspace=core run build && npm --workspace=core run test && npm --workspace=server run test && npm --workspace=client run test",
     "test:core": "npm --workspace=core run test",
     "test:browser": "npm --workspace=core run build && npm --workspace=client run test:browser",
-    "test:demo": "npm --workspace=core run build && npm run build:demo && npm --workspace=client run test:demo",
     "start:server": "npm --workspace=server run dev",
     "start:server:production": "npm --workspace=server start",
     "dev:client": "npm --workspace=client run dev",
-    "lint": "npm --workspace=client run lint"
+    "lint": "oxlint --deny-warnings --config client/.oxlintrc.json client/src core/src server/src",
+    "typecheck": "npm --workspace=core exec -- tsc --noEmit && npm --workspace=client exec -- tsc --noEmit -p tsconfig.app.json && npm --workspace=client exec -- tsc --noEmit -p tsconfig.node.json"
+  },
+  "devDependencies": {
+    "oxlint": "^1.81.0"
   },
   "overrides": {
     "body-parser": "1.20.9",
