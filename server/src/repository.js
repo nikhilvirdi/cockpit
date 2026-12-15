@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { CockpitError } = require('./errors');
+const { listFiles, sourceSizeError } = require('./input-size');
 
 function runGit(args, cwd, signal) {
   signal.throwIfAborted();
@@ -73,85 +74,69 @@ function runGit(args, cwd, signal) {
   });
 }
 
-async function cloneRepository(url, target, { signal, maxFiles, maxBytes, timeoutMs, onExcluded }) {
+async function cloneRepository(url, target, { signal, maxFiles, maxRawBytes, timeoutMs, onExcluded }) {
   const controller = new AbortController();
   const deadline = new AbortController();
   const timeout = setTimeout(() => deadline.abort(new CockpitError('clone_timeout')), timeoutMs);
   const combined = AbortSignal.any([signal, controller.signal, deadline.signal]);
   try {
-    return await acquireRepository(url, target, { combined, controller, maxFiles, maxBytes, onExcluded });
+    return await acquireRepository(url, target, { combined, controller, maxFiles, maxRawBytes, onExcluded });
   } finally {
     clearTimeout(timeout);
   }
 }
 
-async function acquireRepository(url, target, { combined, controller, maxFiles, maxBytes, onExcluded }) {
-  // A shallow clone can still download a large pack before the tree can be inspected.
-  const packDirectory = path.join(target, '.git', 'objects', 'pack');
-  let timer;
+async function monitorDisk(check, work, controller, signal) {
+  let inProgress;
   let watching = true;
-  async function checkPack() {
-    const names = await fs.readdir(packDirectory).catch(error => {
-      if (error.code === 'ENOENT') return [];
-      throw error;
+  let timer = setTimeout(poll, 200);
+  function poll() {
+    inProgress = check().catch(error => {
+      if (watching) controller.abort(error);
     });
-    let bytes = 0;
-    for (const name of names) {
-      const stat = await fs.stat(path.join(packDirectory, name)).catch(error => {
-        if (error.code !== 'ENOENT') throw error;
-      });
-      bytes += stat?.size ?? 0;
-    }
-    if (bytes > 2 * maxBytes) throw new CockpitError('repository_too_large', {
-      message: 'The Git download exceeds the pack limit.',
-      hint: 'Try local folder analysis.',
-      details: { measuredBytes: bytes, limitBytes: 2 * maxBytes }
+    void inProgress.then(() => {
+      if (watching && !signal.aborted) timer = setTimeout(poll, 200);
     });
   }
-  async function watchPack() {
-    try { await checkPack(); } catch (error) { controller.abort(error); }
-    if (watching && !combined.aborted) timer = setTimeout(watchPack, 200);
-  }
-  timer = setTimeout(watchPack, 200);
   try {
-    await runGit(['clone', '--depth', '1', '--no-tags', '--single-branch', '--no-checkout', '--no-recurse-submodules', '--', url, target], os.tmpdir(), combined);
-    await checkPack();
-  } catch (error) {
-    if (error.code === 'ENOSPC') {
-      throw new CockpitError('internal_error', { status: 507, cause: error });
-    }
-    throw error;
+    await work();
+    await inProgress;
+    signal.throwIfAborted();
+    await check();
   } finally {
     watching = false;
     clearTimeout(timer);
+    await inProgress;
   }
+}
+
+async function acquireRepository(url, target, { combined, controller, maxFiles, maxRawBytes, onExcluded }) {
+  function checkBytes(resource, files) {
+    const bytes = files.reduce((total, file) => total + file.bytes, 0);
+    if (!Number.isSafeInteger(bytes)) throw new CockpitError('repository_too_large', { hint: 'Try local folder analysis.' });
+    if (bytes > maxRawBytes) throw sourceSizeError(resource, bytes, maxRawBytes, resource === 'pack' ? [] : files, true);
+  }
+  const packDirectory = path.join(target, '.git', 'objects', 'pack');
+  await monitorDisk(async () => checkBytes('pack', await listFiles(packDirectory, combined)),
+    () => runGit(['clone', '--depth', '1', '--no-tags', '--single-branch', '--no-checkout', '--no-recurse-submodules', '--', url, target],
+      os.tmpdir(), combined), controller, combined);
 
   const tree = await runGit(['ls-tree', '-rlz', 'HEAD'], target, combined);
   const entries = tree.split('\0');
   entries.pop();
   if (entries.length > maxFiles) throw new CockpitError('too_many_files', { details: { count: entries.length, limit: maxFiles } });
-  let bytes = 0;
+  const blobs = [];
   const links = [];
   for (const entry of entries) {
     const separator = entry.indexOf('\t');
     const [mode, type, , size] = entry.slice(0, separator).split(/ +/);
     const name = entry.slice(separator + 1);
-    if (type === 'blob') bytes += Number(size);
+    if (type === 'blob') blobs.push({ path: name, bytes: Number(size) });
     if (mode === '120000') links.push(name);
   }
-  if (!Number.isFinite(bytes) || bytes > maxBytes) throw new CockpitError('repository_too_large', {
-    message: 'The checked-out repository exceeds the size limit.',
-    hint: 'Try local folder analysis.',
-    details: { measuredBytes: bytes, limitBytes: maxBytes }
-  });
-  try {
-    await runGit(['checkout', '--detach', '--quiet', '--no-recurse-submodules', 'HEAD'], target, combined);
-  } catch (checkoutError) {
-    if (checkoutError.code === 'ENOSPC') {
-      throw new CockpitError('internal_error', { status: 507, cause: checkoutError });
-    }
-    throw checkoutError;
-  }
+  checkBytes('checkout', blobs);
+  await monitorDisk(async () => checkBytes('checkout', await listFiles(target, combined)),
+    () => runGit(['checkout', '--detach', '--quiet', '--no-recurse-submodules', 'HEAD'], target, combined), controller, combined);
   for (const file of links) {
     combined.throwIfAborted();
     const name = path.resolve(target, file);

@@ -125,7 +125,9 @@ Structural analysis discovers files, declarations, and dependencies visible from
 
 | Resource | Default |
 | --- | --- |
-| Source ingestion | 50 MiB and 5,000 entries. Local folder uploads exclude unsupported paths before bundling. |
+| Supported source | 50 MiB for source and recognized configuration after directory exclusions and binary filtering. Set `MAX_UPLOAD_SIZE` to change this limit. |
+| Raw acquisition | 100 MiB each for the Git pack, working copy, ZIP upload, and ZIP extraction. Set `MAX_RAW_SOURCE_BYTES` to change this separate limit. A request can include up to 64 KiB of multipart framing beyond the ZIP upload cap. |
+| Entry count | 5,000 entries per Git tree or ZIP. Local folder uploads filter unsupported paths before bundling. |
 | Timing | 60 seconds for Git acquisition or HTTP intake, 5 minutes for analysis. |
 | Native analyzer | Two concurrent containers, 1 GiB of memory per container, and 45 seconds per run. |
 | Snapshot | 32 MiB per import. Stored excerpts are capped at 480 UTF-16 code units per range and 512 KiB per result. |

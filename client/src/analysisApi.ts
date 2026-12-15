@@ -69,7 +69,8 @@ function publicMessage(code: ErrorCode, details: unknown) {
       .flatMap(item => record(item) && relativePath(item.path) && count(item.bytes) ? [`${item.path} (${size(item.bytes)})`] : []);
     const subject = details.resource === 'pack' ? 'The Git download'
       : details.resource === 'archive' ? 'The expanded ZIP archive'
-        : details.resource === 'checkout' ? 'The checked-out repository' : 'The repository';
+        : details.resource === 'checkout' ? 'The checked-out repository'
+          : details.resource === 'transport' ? 'The upload' : 'The repository';
     return `${subject} is ${size(details.measuredBytes)}. The limit is ${size(details.limitBytes)}.` +
       (largest.length ? ` Largest files are ${largest.join(', ')}.` : '') +
       (details.localFolder === true ? ' Try selecting a local folder.' : '');

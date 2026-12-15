@@ -34,6 +34,7 @@ const GraphCanvas = lazy(() => import('./components/GraphCanvas'));
 const emptyGraph: GraphData = { nodes: [], edges: [], analysis: { cycles: [] }, symbolUsage: [] };
 const exclusionLabels = {
   directory: 'Filtered directories', unsupported: 'Unsupported files', symlink: 'Symbolic links', unreadable: 'Unreadable paths',
+  binary: 'Binary files',
 };
 const skipLabels = {
   excluded: 'Excluded', 'parse-error': 'Parse or compiler errors',

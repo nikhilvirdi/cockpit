@@ -11,6 +11,7 @@ function positiveLimit(name, fallback, maximum = Number.MAX_SAFE_INTEGER) {
 function ingestionLimits() {
   return {
     maxBytes: positiveLimit('MAX_UPLOAD_SIZE', 50 * 1024 * 1024, Number.MAX_SAFE_INTEGER - 1),
+    maxRawBytes: positiveLimit('MAX_RAW_SOURCE_BYTES', 100 * 1024 * 1024, Number.MAX_SAFE_INTEGER - 64 * 1024 - 1),
     maxFiles: positiveLimit('MAX_FILE_COUNT', 5000),
     timeoutMs: positiveLimit('GIT_CLONE_TIMEOUT_MS', 60_000, 2 ** 31 - 1)
   };

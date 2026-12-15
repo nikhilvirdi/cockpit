@@ -10,10 +10,12 @@ const fixtureUrl = 'https://github.com/cockpit-test/native-fixture.git';
 const fixtureCommit = '9876543210abcdef9876543210abcdef98765432';
 const blockedUrl = 'https://github.com/cockpit-test/waiting.git';
 const rejectedUrl = 'https://github.com/cockpit-test/rejected.git';
+const largeBinaryUrl = 'https://github.com/cockpit-test/large-binary.git';
+const largeSourceUrl = 'https://github.com/cockpit-test/large-source.git';
 let reportBlocked;
 const extended = process.env.COCKPIT_EXTENDED_TESTS === '1';
 // Keep the mixed fixture deterministic while using the real Git path for public URL failures.
-require.cache[require.resolve('../src/repository')].exports = { ...acquisition, cloneRepository: async (url, target, options) => {
+const repositoryStub = { ...acquisition, cloneRepository: async (url, target, options) => {
   if (url === fixtureUrl) {
     assert.equal(options.maxFiles, 5000);
     assert.equal(options.maxBytes, 50 * 1024 * 1024);
@@ -30,8 +32,21 @@ require.cache[require.resolve('../src/repository')].exports = { ...acquisition, 
     return;
   }
   if (url === rejectedUrl) throw new Error('Private /srv/cockpit/src and C:\\private\\src');
+  if (url === largeBinaryUrl || url === largeSourceUrl) {
+    await fs.writeFile(path.join(target, 'index.ts'), 'export const answer = 42;\n');
+    if (url === largeBinaryUrl) {
+      await fs.writeFile(path.join(target, 'texture.ts'), '');
+      await fs.truncate(path.join(target, 'texture.ts'), 53 * 1024 * 1024);
+    } else {
+      for (const [file, size] of [['largest.ts', 2200], ['other.ts', 1400], ['third.ts', 1100], ['fourth.ts', 100]]) {
+        await fs.writeFile(path.join(target, file), '// ' + 'a'.repeat(size - 3));
+      }
+    }
+    return fixtureCommit;
+  }
   return acquisition.cloneRepository(url, target, options);
 } };
+require.cache[require.resolve('../src/repository')].exports = repositoryStub;
 const app = require('../src/index');
 require.cache[require.resolve('../src/repository')].exports = acquisition;
 
@@ -415,30 +430,46 @@ async function runTests() {
     });
     assert.equal((await expectFailure(largeFilesRes, 413, 'too_many_files')).details.limit, 5000);
 
-    const large50MbZip = new AdmZip();
-    large50MbZip.addFile('vendor/modules.txt', Buffer.from('# example.test/dependency v1.0.0\n'));
-    large50MbZip.addFile('vendor/example.test/dependency/embedded.txt', Buffer.alloc(52 * 1024 * 1024, 'big file\n'));
-    const large50MbFormData = new FormData();
-    large50MbFormData.append('bundle', new Blob([large50MbZip.toBuffer()], { type: 'application/zip' }), 'large-50mb.zip');
-    const large50MbRes = await fetch(`${baseUrl}/api/analyze-upload`, {
-      method: 'POST',
-      body: large50MbFormData
+    const binaryResult = await fetch(`${baseUrl}/api/analyze`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repoUrl: largeBinaryUrl })
     });
-    await expectFailure(large50MbRes, 413, 'repository_too_large');
+    assert.equal(binaryResult.status, 200);
+    const binaryGraph = await binaryResult.json();
+    assert.deepEqual(binaryGraph.nodes.map(node => node.id), ['index.ts']);
+    assert.deepEqual(binaryGraph.exclusions, [{ kind: 'binary', count: 1, examples: ['texture.ts'] }]);
 
-    // 10. Upload endpoint: reject file exceeding size cap (413)
-    // Spawn temporary app instance with lower size cap to test multer rejection cleanly
     const savedLimit = process.env.MAX_UPLOAD_SIZE;
-    process.env.MAX_UPLOAD_SIZE = '1024'; // 1KB limit
+    const savedRaw = process.env.MAX_RAW_SOURCE_BYTES;
+    process.env.MAX_UPLOAD_SIZE = '1024';
+    process.env.MAX_RAW_SOURCE_BYTES = '4096';
     delete require.cache[require.resolve('../src/index')];
+    require.cache[require.resolve('../src/repository')].exports = repositoryStub;
     const lowCapApp = require('../src/index');
+    require.cache[require.resolve('../src/repository')].exports = acquisition;
     const lowCapServer = http.createServer(lowCapApp);
     await new Promise(res => lowCapServer.listen(0, res));
     const lowCapUrl = `http://127.0.0.1:${lowCapServer.address().port}`;
 
     try {
+      const largeSource = await fetch(`${lowCapUrl}/api/analyze`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repoUrl: largeSourceUrl })
+      });
+      const gitError = await expectFailure(largeSource, 413, 'repository_too_large');
+      assert.equal(gitError.details.resource, 'supported');
+      assert.equal(gitError.details.limitBytes, 1024);
+      assert.equal(gitError.details.localFolder, true);
+      assert.equal(gitError.details.measuredBytes, 4800 + Buffer.byteLength('export const answer = 42;\n'));
+      assert.deepEqual(gitError.details.largest.map(file => file.path), ['largest.ts', 'other.ts', 'third.ts']);
+      const binaryZip = new AdmZip();
+      binaryZip.addFile('keep.ts', Buffer.from('export const keep = 1;'));
+      binaryZip.addFile('skip.ts', Buffer.alloc(2000));
+      const binaryForm = new FormData();
+      binaryForm.append('bundle', new Blob([binaryZip.toBuffer()]), 'binary.zip');
+      const binaryUpload = await fetch(`${lowCapUrl}/api/analyze-upload`, { method: 'POST', body: binaryForm });
+      assert.equal(binaryUpload.status, 200);
+      assert.deepEqual((await binaryUpload.json()).nodes.map(node => node.id), ['keep.ts']);
       const oversizedForm = new FormData();
-      oversizedForm.append('bundle', new Blob([Buffer.alloc(2048, 'x')], { type: 'application/zip' }), 'big.zip');
+      oversizedForm.append('bundle', new Blob([Buffer.alloc(8192, 'x')], { type: 'application/zip' }), 'big.zip');
       const oversizedRes = await fetch(`${lowCapUrl}/api/analyze-upload`, {
         method: 'POST',
         body: oversizedForm
@@ -450,7 +481,20 @@ async function runTests() {
       const expandedForm = new FormData();
       expandedForm.append('bundle', new Blob([expandedZip.toBuffer()], { type: 'application/zip' }), 'expanded.zip');
       const expandedRes = await fetch(`${lowCapUrl}/api/analyze-upload`, { method: 'POST', body: expandedForm });
-      await expectFailure(expandedRes, 413, 'repository_too_large');
+      const expandedError = await expectFailure(expandedRes, 413, 'repository_too_large');
+      assert.equal(expandedError.details.resource, 'supported');
+      assert.equal(expandedError.details.measuredBytes, 1400);
+      const rawZip = new AdmZip();
+      rawZip.addFile('assets.txt', Buffer.alloc(6000, 'normal input\n'));
+      const rawForm = new FormData();
+      rawForm.append('bundle', new Blob([rawZip.toBuffer()]), 'raw.zip');
+      const rawError = await expectFailure(await fetch(`${lowCapUrl}/api/analyze-upload`, {
+        method: 'POST', body: rawForm
+      }), 413, 'repository_too_large');
+      assert.equal(rawError.details.resource, 'archive');
+      assert.equal(rawError.details.limitBytes, 4096);
+      assert.equal(rawError.details.measuredBytes, 6000);
+      assert.deepEqual(rawError.details.largest, [{ path: 'assets.txt', bytes: 6000 }]);
 
       const multipart = Buffer.concat([
         Buffer.alloc(70 * 1024, 32),
@@ -472,6 +516,8 @@ async function runTests() {
       } else {
         delete process.env.MAX_UPLOAD_SIZE;
       }
+      if (savedRaw === undefined) delete process.env.MAX_RAW_SOURCE_BYTES;
+      else process.env.MAX_RAW_SOURCE_BYTES = savedRaw;
       delete require.cache[require.resolve('../src/index')];
     }
 

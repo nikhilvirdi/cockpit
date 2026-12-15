@@ -14,6 +14,7 @@ const { checkNativeReadiness } = require('./native-health');
 const { createNativeReadiness, validateImage } = require('./docker-runtime');
 const { cloneRepository } = require('./repository');
 const { extractZip } = require('./archive');
+const { measureSupported, sourceSizeError } = require('./input-size');
 const { ingestionLimits, positiveLimit } = require('./ingestion');
 const { retainSourceExcerpts } = require('./source-excerpts');
 const { CockpitError, requestIdentity, handleError, asyncRoute, analyzerError } = require('./errors');
@@ -106,6 +107,7 @@ function ingest(kind, acquire) {
       const exclusions = exclusionReport();
       const source = await acquire(req, res, controller.signal, workspace, exclusions.add);
       controller.signal.throwIfAborted();
+      await measureSupported(target, { ...limits, signal: controller.signal, onExcluded: exclusions.add, localFolder: kind === 'repo' });
       events = analysisEvents(req, res);
       res.locals.analysisEvents = events;
       let runNative;
@@ -175,28 +177,23 @@ app.post('/api/analyze', jsonBody, ingest('repo', async (req, _res, signal, work
   return { kind: 'github', url: url.slice(0, -4), commit };
 }));
 
-function uploadTooLarge(measuredBytes, limitBytes) {
-  return new CockpitError('repository_too_large', { message: 'The upload exceeds the transport limit.',
-    details: { measuredBytes, limitBytes } });
-}
-
 app.post('/api/analyze-upload', ingest('upload', async (req, res, signal, workspace) => {
-  const maxRequestBytes = Math.min(Number.MAX_SAFE_INTEGER, limits.maxBytes + 64 * 1024);
+  const maxRequestBytes = limits.maxRawBytes + 64 * 1024;
   const contentLength = Number(req.get('content-length'));
-  if (contentLength > maxRequestBytes) throw uploadTooLarge(contentLength, maxRequestBytes);
+  if (contentLength > maxRequestBytes) throw sourceSizeError('transport', contentLength, maxRequestBytes, []);
 
   const uploadDir = await createWorkspace('bundle');
   try {
     signal.throwIfAborted();
     const receiveBundle = multer({
       storage: multer.diskStorage({ destination: (_req, _file, callback) => callback(null, uploadDir) }),
-      limits: { fileSize: limits.maxBytes, files: 1, fields: 0, parts: 1 },
+      limits: { fileSize: limits.maxRawBytes, files: 1, fields: 0, parts: 1 },
       streamHandler(request, parser) {
         let bytes = 0;
         async function* count(input) {
           for await (const chunk of input.iterator({ destroyOnReturn: false })) {
             bytes += chunk.length;
-            if (bytes > maxRequestBytes) throw uploadTooLarge(bytes, maxRequestBytes);
+            if (bytes > maxRequestBytes) throw sourceSizeError('transport', bytes, maxRequestBytes, []);
             yield chunk;
           }
         }
@@ -211,7 +208,13 @@ app.post('/api/analyze-upload', ingest('upload', async (req, res, signal, worksp
       receiveBundle(req, res, error => {
         signal.removeEventListener('abort', cancelUpload);
         if (!error) resolve();
-        else if (error instanceof multer.MulterError || error instanceof CockpitError || error.code) reject(error);
+        else if (error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE') {
+          reject(new CockpitError('repository_too_large', {
+            message: 'The ZIP upload exceeds the file size limit.',
+            details: { resource: 'transport', measuredBytes: limits.maxRawBytes + 1, limitBytes: limits.maxRawBytes },
+            cause: error
+          }));
+        } else if (error instanceof multer.MulterError || error instanceof CockpitError || error.code) reject(error);
         else reject(new CockpitError('invalid_request', { message: 'The ZIP upload could not be read.', cause: error }));
       });
     });

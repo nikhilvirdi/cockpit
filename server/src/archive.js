@@ -7,6 +7,7 @@ const { pipeline } = require('node:stream/promises');
 const { crc32 } = require('node:zlib');
 const { openPromise, getFileNameLowLevel, validateFileName } = require('yauzl');
 const { CockpitError } = require('./errors');
+const { sourceSizeError } = require('./input-size');
 
 const MAX_PATH_DEPTH = 64;
 
@@ -29,7 +30,7 @@ function outputPath(entry, target, directory) {
   return path.join(target, ...parts);
 }
 
-async function extractZip(archive, target, { maxBytes, maxFiles, signal }) {
+async function extractZip(archive, target, { maxRawBytes, maxFiles, signal }) {
   signal.throwIfAborted();
   try {
     const zip = await openPromise(archive, { autoClose: false, decodeStrings: false });
@@ -37,18 +38,17 @@ async function extractZip(archive, target, { maxBytes, maxFiles, signal }) {
       if (zip.entryCount > maxFiles) throw new CockpitError('too_many_files', { details: { count: zip.entryCount, limit: maxFiles } });
       let bytes = 0;
       let compressed = 0;
+      let declared = 0;
+      const extracted = [];
       for await (const entry of zip.eachEntry()) {
         signal.throwIfAborted();
         entry.fileName = getFileNameLowLevel(entry.generalPurposeBitFlag, entry.fileName, entry.extraFields, true);
         if (validateFileName(entry.fileName)) throw new CockpitError('unsafe_archive');
         const directory = entry.fileName.endsWith('/');
         const file = outputPath(entry, target, directory);
-        bytes += entry.uncompressedSize;
+        declared += entry.uncompressedSize;
         compressed += entry.compressedSize;
-        if (bytes > maxBytes) throw new CockpitError('repository_too_large', {
-          message: 'The expanded ZIP archive exceeds the size limit.', details: { measuredBytes: bytes, limitBytes: maxBytes }
-        });
-        if (suspiciousCompression(entry.uncompressedSize, entry.compressedSize) || suspiciousCompression(bytes, compressed)) {
+        if (suspiciousCompression(entry.uncompressedSize, entry.compressedSize) || suspiciousCompression(declared, compressed)) {
           throw new CockpitError('unsafe_archive', { message: 'The ZIP archive exceeds the compression ratio limit.' });
         }
         if (directory) {
@@ -59,9 +59,14 @@ async function extractZip(archive, target, { maxBytes, maxFiles, signal }) {
 
         await mkdir(path.dirname(file), { recursive: true });
         const input = await zip.openReadStreamPromise(entry);
+        const item = { path: entry.fileName, bytes: 0 };
+        extracted.push(item);
         let checksum = 0;
         const verify = new Transform({
           transform(chunk, _encoding, callback) {
+            item.bytes += chunk.length;
+            bytes += chunk.length;
+            if (bytes > maxRawBytes) return callback(sourceSizeError('archive', bytes, maxRawBytes, extracted));
             checksum = crc32(chunk, checksum);
             callback(null, chunk);
           },

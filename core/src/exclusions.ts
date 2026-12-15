@@ -1,4 +1,4 @@
-export const exclusionKinds = ['directory', 'unsupported', 'symlink', 'unreadable'] as const;
+export const exclusionKinds = ['directory', 'unsupported', 'symlink', 'unreadable', 'binary'] as const;
 export type ExclusionKind = typeof exclusionKinds[number];
 
 export interface AnalysisExclusion {
