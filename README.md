@@ -1,15 +1,44 @@
-# Cockpit
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/cockpit-dark.svg">
-  <img src="assets/cockpit-light.svg" width="240" alt="Cockpit">
-</picture>
+<div align="center">
+  <h1>Cockpit</h1>
+  <p>
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/cockpit-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="assets/cockpit-light.svg">
+      <img src="assets/cockpit-light.svg" width="240" alt="Cockpit">
+    </picture>
+  </p>
+  <p><sub><strong>Trace what a change could touch.</strong></sub></p>
+  <p>
+    <a href="https://github.com/nikhilvirdi/cockpit/actions/workflows/checks.yml?query=branch%3Amain"><img src="https://github.com/nikhilvirdi/cockpit/actions/workflows/checks.yml/badge.svg?branch=main" alt="Checks on main"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2563eb?style=flat-square" alt="MIT license"></a>
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/TypeScript-2563eb?style=flat-square&amp;logo=typescript&amp;logoColor=white&amp;labelColor=555555" alt="TypeScript">
+    <img src="https://img.shields.io/badge/React-2563eb?style=flat-square&amp;logo=react&amp;logoColor=white&amp;labelColor=555555" alt="React">
+    <img src="https://img.shields.io/badge/Vite-2563eb?style=flat-square&amp;logo=vite&amp;logoColor=white&amp;labelColor=555555" alt="Vite">
+    <img src="https://img.shields.io/badge/Node.js-2563eb?style=flat-square&amp;logo=nodedotjs&amp;logoColor=white&amp;labelColor=555555" alt="Node.js">
+    <img src="https://img.shields.io/badge/Express-2563eb?style=flat-square&amp;logo=express&amp;logoColor=white&amp;labelColor=555555" alt="Express">
+    <img src="https://img.shields.io/badge/Graph-Cytoscape.js-2563eb?style=flat-square" alt="Cytoscape.js">
+    <img src="https://img.shields.io/badge/Layout-ELK-2563eb?style=flat-square" alt="ELK">
+    <img src="https://img.shields.io/badge/Syntax-Shiki-2563eb?style=flat-square" alt="Shiki">
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/JS%2FTS-ts--morph-2563eb?style=flat-square" alt="ts-morph">
+    <img src="https://img.shields.io/badge/Python-Jedi-2563eb?style=flat-square" alt="Jedi">
+    <img src="https://img.shields.io/badge/go%2Fpackages-2563eb?style=flat-square&amp;logo=go&amp;logoColor=white&amp;labelColor=555555" alt="go/packages">
+    <img src="https://img.shields.io/badge/Java-JavaParser-2563eb?style=flat-square" alt="JavaParser">
+    <img src="https://img.shields.io/badge/Clang%20LibTooling-2563eb?style=flat-square&amp;logo=llvm&amp;logoColor=white&amp;labelColor=555555" alt="Clang LibTooling">
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/Docker-2563eb?style=flat-square&amp;logo=docker&amp;logoColor=white&amp;labelColor=555555" alt="Docker">
+    <img src="https://img.shields.io/badge/Tests-Playwright-2563eb?style=flat-square" alt="Playwright">
+    <img src="https://img.shields.io/badge/GitHub%20Actions-2563eb?style=flat-square&amp;logo=githubactions&amp;logoColor=white&amp;labelColor=555555" alt="GitHub Actions">
+  </p>
+</div>
 
 Cockpit turns source code into interactive dependency and call graphs. Open a public GitHub repository or a local folder to see what depends on what and follow each connection to its source evidence. Start with a directory map, trace a path, see what a change could affect, and save a snapshot to reopen later without re-analyzing.
 
-## Screenshot and walkthrough
-
-The [Student Information System](https://github.com/nikhilvirdi/Student-Information-System) in Cockpit.
+## Walkthrough
 
 ![Directory overview with an open file and its dependencies](assets/overview.jpg)
 
