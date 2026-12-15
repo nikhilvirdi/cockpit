@@ -1472,6 +1472,8 @@ test('graph export downloads real SVG and PNG with dialog options', async t => {
 
   await search(page, 'node1.ts');
   await page.getByRole('complementary', { name: 'File inspector' }).waitFor();
+  // Opening the inspector resizes the canvas and adjusts its pan on the next frame.
+  await arranged(page);
   const focused = await viewState();
   const focusedSvg = (await download('SVG', 'Light', 'Transparent', 'Current focused')).toString('utf8');
   assert.match(focusedSvg, /node1\.ts/);
