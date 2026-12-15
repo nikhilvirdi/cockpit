@@ -192,6 +192,6 @@ Install test Chromium with `npx playwright install chromium`. The default suites
 
 `client/` contains the browser app. `core/` owns graph construction and queries. `server/` contains ingestion and tooling, including `server/analyzers/`. `scripts/` contains repository-level utilities.
 
-## License and third-party notices
+## License
 
-A license for Cockpit is pending. Gallery snapshots retain their upstream attribution and license terms. [Third-party notices](THIRD_PARTY_NOTICES.md)
+Cockpit is available under the [MIT license](LICENSE). Gallery snapshots retain their upstream attribution and license terms. [Third-party notices](THIRD_PARTY_NOTICES.md)
