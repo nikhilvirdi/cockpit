@@ -4,8 +4,6 @@ import type { ViewNode } from '../graphView';
 import type { Theme } from '../theme';
 import SunIcon, { type SunIconHandle } from './icons/SunIcon';
 import MoonIcon, { type MoonIconHandle } from './icons/MoonIcon';
-import ExampleGallery from './ExampleGallery';
-import type { Example } from '../examples';
 import { demo } from '../demo';
 
 interface Props {
@@ -18,7 +16,6 @@ interface Props {
   onAnalyze: (url: string) => void;
   onFolder: () => void;
   onImport: () => void;
-  onExample: (example: Example) => void;
   view: View;
   onView: (view: View) => void;
   search: string;
@@ -42,7 +39,7 @@ interface Props {
 }
 
 export default function Sidebar({
-  theme, onToggleTheme, onSelectTheme, inputMode, loading, onInputMode, onAnalyze, onFolder, onImport, onExample,
+  theme, onToggleTheme, onSelectTheme, inputMode, loading, onInputMode, onAnalyze, onFolder, onImport,
   view, onView, search, onSearch, results, moreResults, onFocus,
   cycles, cycle, onCycle, onZoomIn, onZoomOut, onFit, onResetLayout,
   hasGraph, onOpenExport, hideTests, onToggleHideTests, orientation, onFindPath,
@@ -67,12 +64,11 @@ export default function Sidebar({
       <div className="source-controls">
         <div className="source-body">
           {demo && <p className="demo-banner" role="note">
-            This static demo includes example analyses and snapshot import. New repository analysis is unavailable here.
+            Open a saved Cockpit snapshot to explore its graph. New repository analysis is unavailable here.
           </p>}
-          {!demo && <><div className="segmented" aria-label="Source type">
+          {!demo && <><div className="segmented" role="group" aria-label="Source type">
             <button type="button" aria-pressed={inputMode === 'github'} onClick={() => onInputMode('github')}>GitHub</button>
             <button type="button" aria-pressed={inputMode === 'folder'} onClick={() => onInputMode('folder')}>Local folder</button>
-            <button type="button" aria-pressed={inputMode === 'examples'} onClick={() => onInputMode('examples')}>Examples</button>
           </div>
           <form hidden={inputMode !== 'github'} onSubmit={event => {
             event.preventDefault();
@@ -86,7 +82,6 @@ export default function Sidebar({
           {inputMode === 'folder' && (
             <button className="primary-button" type="button" disabled={loading} onClick={onFolder}>Select folder</button>
           )}</>}
-          {inputMode === 'examples' && <ExampleGallery loading={loading} onExample={onExample} />}
           <button type="button" className="quiet-button" disabled={loading} onClick={onImport}>Import snapshot</button>
         </div>
       </div>

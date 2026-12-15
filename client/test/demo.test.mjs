@@ -2,12 +2,17 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
+import { serializeSnapshot } from '../src/snapshot.ts';
 
 const require = createRequire(new URL('../../server/package.json', import.meta.url));
 const express = require('express');
+const { analyzeWorkspace } = require('@cockpit/core');
+const { retainSourceExcerpts } = require('./src/source-excerpts');
+const sourceFolder = resolve(fileURLToPath(new URL('../../core/test/fixtures/function-project/', import.meta.url)));
 
 test('the demo works under a project subpath without an analysis backend', async t => {
   const dist = fileURLToPath(new URL('../dist-demo/', import.meta.url));
@@ -42,55 +47,40 @@ test('the demo works under a project subpath without an analysis backend', async
   const url = origin + subpath + '/';
   await page.goto(url);
   const banner = page.getByRole('note');
-  await banner.getByText('This static demo includes example analyses and snapshot import. New repository analysis is unavailable here.').waitFor();
+  await banner.getByText('Open a saved Cockpit snapshot to explore its graph. New repository analysis is unavailable here.').waitFor();
   assert.equal(await banner.getByRole('link').count(), 0);
   assert.equal(await page.getByLabel('Repository URL').count(), 0);
   assert.equal(await page.getByLabel('Select a local project folder').count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Examples' }).count(), 0);
+  assert.equal((await fetch(url + 'examples/index.json')).status, 404);
   assert.ok(await page.getByRole('img', { name: 'Cockpit' }).evaluate(img => img.decode().then(() => img.naturalWidth)));
   assert.match(await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content'), /default-src 'none'/);
-  const index = await (await fetch(url + 'examples/index.json')).json();
-  const library = index.find(entry => entry.name === 'es-toolkit source');
-  assert.ok(library && library.fileCount >= 300 && library.fileCount <= 800);
-  assert.ok(index.some(example => example.gzip));
 
-  const gallery = page.getByRole('list', { name: 'Precomputed examples' });
-  for (const entry of index) {
-    const response = page.waitForResponse(item => item.url().includes(`/${entry.id}.cockpit.json`));
-    await gallery.getByRole('button', { name: new RegExp(`^${entry.name} `) }).click();
-    const snapshot = await response;
-    assert.equal(snapshot.status(), 200);
-    assert.equal((await snapshot.body()).byteLength, entry.storedBytes);
-    await page.locator('.snapshot-banner').getByText(entry.commit.slice(0, 12)).waitFor();
-    await page.getByText('Start here', { exact: true }).waitFor();
-    await page.locator('.graph-surface canvas').first().waitFor();
-    assert.match(await gallery.getByRole('button', { name: new RegExp(`^${entry.name} `) }).innerText(), new RegExp(entry.license));
-    if (entry === library) {
-      await page.getByRole('list', { name: 'Language coverage summary' })
-        .getByText(`TypeScript: ${entry.fileCount} of ${entry.fileCount} files verified`).waitFor();
-      const firstScreen = page.locator('.graph-surface');
-      await page.waitForFunction(() => {
-        const graph = document.querySelector('.graph-surface')?._cyreg?.cy;
-        return graph?.nodes().length > 1 && graph.edges().length > 0;
-      });
-      await firstScreen.locator('canvas').first().waitFor({ state: 'visible' });
-    }
-  }
-  await gallery.getByRole('button', { name: /^p-limit / }).click();
-  await page.locator('.snapshot-banner').getByText(index[0].commit.slice(0, 12)).waitFor();
-  await page.getByRole('searchbox').fill('index.test-d.ts');
-  await page.getByLabel('Search results').getByRole('button', { name: /index\.test-d\.ts/ }).click();
-  await page.getByRole('button', { name: 'Inspect dependency to index.js' }).click();
+  const graph = await analyzeWorkspace(sourceFolder);
+  graph.sourceExcerpts = await retainSourceExcerpts(sourceFolder, graph, new AbortController().signal);
+  const credits = { attribution: 'Cockpit fixture', license: 'MIT', notice: 'MIT License' };
+  const snapshot = serializeSnapshot(graph, 'Function project', { mode: 'files', expandedFolders: [] }, undefined, credits);
+  const input = page.getByLabel('Select a Cockpit snapshot');
+  await input.setInputFiles({ name: 'fixture.cockpit.json', mimeType: 'application/json', buffer: Buffer.from(snapshot) });
+  const loaded = page.locator('.snapshot-banner');
+  await loaded.waitFor();
+  assert.match(await loaded.textContent(), /Loaded from a snapshot/);
+  await page.getByText('Start here', { exact: true }).waitFor();
+  await page.locator('.graph-surface canvas').first().waitFor();
+  await page.getByRole('searchbox').fill('app/consumer.ts');
+  await page.getByLabel('Search results').getByRole('button', { name: /app\/consumer\.ts/ }).click();
+  await page.getByRole('button', { name: 'Inspect dependency to lib/service.ts' }).click();
   await page.locator('.source-excerpt[data-highlighted="true"]').first().waitFor();
   const search = async file => {
     await page.getByRole('searchbox').fill(file);
-    await page.getByLabel('Search results').getByRole('button', { name: file + ' ' + file, exact: true }).click();
+    await page.getByLabel('Search results').getByRole('button').filter({ has: page.getByText(file, { exact: true }) }).click();
   };
   await page.getByRole('button', { name: 'Find path' }).click();
-  await search('index.test-d.ts');
-  await search('index.js');
-  await page.getByRole('button', { name: 'Inspect hop from index.test-d.ts to index.js' }).waitFor();
+  await search('app/consumer.ts');
+  await search('lib/service.ts');
+  await page.getByRole('button', { name: 'Inspect hop from app/consumer.ts to lib/service.ts' }).waitFor();
   await page.getByRole('button', { name: 'Close path finder' }).click();
-  await search('index.js');
+  await search('lib/service.ts');
   await page.getByRole('button', { name: 'Impact', exact: true }).click();
   await page.getByRole('complementary', { name: 'Impact' }).getByText(/[1-9]\d* dependents? in the analyzed graph/).waitFor();
   await page.getByRole('button', { name: 'Close impact' }).click();
@@ -102,13 +92,11 @@ test('the demo works under a project subpath without an analysis backend', async
   await page.getByRole('button', { name: 'Download snapshot' }).click();
   const exportedPath = await (await event).path();
   const exported = JSON.parse(await readFile(exportedPath, 'utf8'));
-  assert.equal(exported.credits.attribution, 'Sindre Sorhus');
-  assert.equal(exported.credits.license, 'MIT');
-  assert.match(exported.credits.notice, /MIT License/);
+  assert.deepEqual(exported.credits, credits);
   assert.ok(exported.graph.functionGraph.edges.length);
-  await page.getByLabel('Select a Cockpit snapshot').setInputFiles({ name: 'cockpit.json', mimeType: 'application/json',
+  await input.setInputFiles({ name: 'cockpit.json', mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(exported)) });
-  await page.locator('.snapshot-banner').getByText(index[0].commit.slice(0, 12)).waitFor();
+  await loaded.waitFor();
   assert.ok(workers.some(worker => worker.includes('elk')));
   assert.deepEqual(apiRequests, []);
   assert.deepEqual(externalRequests, []);

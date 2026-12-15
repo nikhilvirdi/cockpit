@@ -219,41 +219,6 @@ export async function readSnapshotFile(file: Blob): Promise<LoadedSnapshot> {
   return parseSnapshot(text);
 }
 
-export async function readSnapshotResponse(response: Response, gzip: boolean): Promise<LoadedSnapshot> {
-  if (!response.ok || !response.body) throw new SnapshotValidationError('The example snapshot could not be downloaded.');
-  checkSize(Number(response.headers.get('content-length')));
-  let received = 0;
-  const transfer = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
-    transform(bytes, controller) {
-      received += bytes.length;
-      checkSize(received);
-      controller.enqueue(bytes);
-    },
-  });
-  const transferred = response.body.pipeTo(transfer.writable).catch(() => {});
-  // Fetch already decodes HTTP content encodings. The gallery normally serves gzip files as bytes.
-  const needsDecompression = gzip && response.headers.get('content-encoding') !== 'gzip';
-  const reader = (needsDecompression ? transfer.readable.pipeThrough(new DecompressionStream('gzip')) : transfer.readable).getReader();
-  const decoder = new TextDecoder('utf-8', { fatal: true });
-  let text = '';
-  let expanded = 0;
-  try {
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      expanded += chunk.value.length;
-      checkSize(expanded);
-      text += decoder.decode(chunk.value, { stream: true });
-    }
-    text += decoder.decode();
-  } finally {
-    await reader.cancel().catch(() => {});
-    await transferred;
-    reader.releaseLock();
-  }
-  return parseSnapshot(text);
-}
-
 export function snapshotName(source: SnapshotSource) {
   return source.kind === 'github' ? source.url.split('/').at(-1)! : source.folder;
 }

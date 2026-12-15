@@ -553,6 +553,9 @@ test('snapshot export restores the graph and view with the analysis API disconne
 
 test('starts empty, blocks duplicate submissions and retains results through failure and retry', async t => {
   const { page, errors } = await open(t);
+  const sources = page.getByRole('group', { name: 'Source type' });
+  assert.deepEqual(await sources.getByRole('button').allTextContents(), ['GitHub', 'Local folder']);
+  await page.getByRole('button', { name: 'Import snapshot' }).waitFor();
   const frame = page.locator('.canvas-frame');
   const loading = frame.locator('.analysis-loading');
   assert.equal(await frame.locator('canvas').count(), 0);

@@ -25,7 +25,6 @@ import { topFanIn } from './orientation';
 import { applyTheme, getStoredTheme, type Theme } from './theme';
 import { isTestPath } from './testFiles';
 import { readSnapshotFile, snapshotName, SnapshotValidationError, type LoadedSnapshot, type SnapshotMetadata } from './snapshot';
-import { loadExample, type Example } from './examples';
 import { demo } from './demo';
 import readme from '../../README.md?raw';
 import './App.css';
@@ -87,7 +86,7 @@ export default function App() {
   const input = useRef<HTMLInputElement>(null);
   const snapshotInput = useRef<HTMLInputElement>(null);
   const [theme, setTheme] = useState<Theme>(getStoredTheme);
-  const [inputMode, setInputMode] = useState<InputMode>(demo ? 'examples' : 'github');
+  const [inputMode, setInputMode] = useState<InputMode>('github');
   const nextRequestId = useRef(0);
   const activeRequest = useRef<{ id: number; request: AnalysisRequest; controller: AbortController } | undefined>(undefined);
   const pickingFolder = useRef(false);
@@ -534,10 +533,6 @@ export default function App() {
     if (file) void runAnalysis({ mode: 'snapshot', label: file.name, run: () => readSnapshotFile(file) });
   }
 
-  function openExample(example: Example) {
-    void runAnalysis({ mode: 'snapshot', label: example.name, run: signal => loadExample(example, signal) });
-  }
-
   function cancelAnalysis() {
     const active = activeRequest.current;
     if (!active) return;
@@ -690,7 +685,6 @@ export default function App() {
           onAnalyze={analyzeGithub}
           onFolder={pickFolder}
           onImport={() => snapshotInput.current?.click()}
-          onExample={openExample}
           view={view}
           onView={toggleView}
           search={query}

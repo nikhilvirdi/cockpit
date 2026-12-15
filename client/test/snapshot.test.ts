@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { gzipSync } from 'node:zlib';
 import { version } from '../../package.json';
 import { compactGraphJson, expandCompactGraph } from '../../core/src/compactGraph';
 import { readGraph } from '../src/graphData';
 import { githubEvidenceLink } from '../src/githubEvidence';
-import { MAX_SNAPSHOT_BYTES, parseSnapshot, readSnapshotFile, readSnapshotResponse, serializeSnapshot } from '../src/snapshot';
+import { MAX_SNAPSHOT_BYTES, parseSnapshot, readSnapshotFile, serializeSnapshot } from '../src/snapshot';
 import type { SnapshotView } from '../src/snapshot';
 
 const golden = readFileSync(new URL('./fixtures/snapshot-v1.0.json', import.meta.url), 'utf8');
@@ -157,23 +156,14 @@ test('rejects the wrong type in each field of the snapshot fixture', () => {
   check(original, []);
 });
 
-test('reads gzip snapshots and keeps source credits when sharing a copy', async () => {
+test('keeps source credits when importing and sharing a snapshot', async () => {
   const original = parseSnapshot(golden);
   const credits = { attribution: 'Fixture author', license: 'MIT', notice: 'Fixture license notice ' + String.fromCodePoint(0x2014, 0x1f680) };
   const data = serializeSnapshot(original.graph, 'example', undefined, created, credits);
   assert.ok(data.includes('\\u2014\\ud83d\\ude80'));
-  const restored = await readSnapshotResponse(new Response(gzipSync(data)), true);
+  const restored = await readSnapshotFile(new Blob([data]));
   assert.deepEqual(restored.credits, credits);
   assert.equal(serializeSnapshot(restored.graph, 'example', restored.viewState, created, restored.credits), data);
-  const oversized = gzipSync(Buffer.alloc(MAX_SNAPSHOT_BYTES + 1, 32));
-  await assert.rejects(readSnapshotResponse(new Response(oversized), true), /32 MiB/);
-  let canceled = false;
-  const openStream = new ReadableStream<Uint8Array<ArrayBuffer>>({
-    start(controller) { controller.enqueue(Uint8Array.from(oversized)); },
-    cancel() { canceled = true; },
-  });
-  await assert.rejects(readSnapshotResponse(new Response(openStream), true), /32 MiB/);
-  assert.ok(canceled);
 });
 
 test('compact snapshots preserve evidence and reject hostile references', () => {
