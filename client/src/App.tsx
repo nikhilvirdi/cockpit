@@ -40,7 +40,7 @@ const skipLabels = {
 };
 // The README table is the source of truth for both documented and displayed tiers.
 const tierSection = readme.split('<!-- cockpit-language-tiers -->')[1]?.split('<!-- /cockpit-language-tiers -->')[0] ?? '';
-const languageTiers = new Map([...tierSection.matchAll(/^\| ([^|]+) \| (Stable|Experimental) \|\s*$/gm)]
+const languageTiers = new Map([...tierSection.matchAll(/^\| ([^|]+) \| (Stable|Experimental) \|/gm)]
   .map(([, language, tier]) => [language, tier]));
 const analysisMessage = {
   github: 'Cloning and analyzing repository…',

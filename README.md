@@ -69,7 +69,7 @@ Stop any previously running Cockpit backend before restarting it with the new se
 - **Evidence.** Choose **Files** or **Functions** to inspect individual relationships. GitHub evidence can open the analyzed revision. Local evidence uses repository-relative locations.
 - **Path finder.** Choose **Find path**, then search for and select a **From** file and a **To** file. In p-limit, try `index.test-d.ts` to `index.js` with **Include heuristic edges** enabled. In Functions view, select callables.
 - **Impact.** Select a file or callable and open **Impact** to see its direct or transitive dependents.
-- **Snapshots and examples.** Export **Snapshot JSON** to reopen the analysis offline. Use **Import snapshot** or pick a precomputed result under **Examples**. Screenshots and graph exports are separate from saved analyses. [Snapshot format](docs/SNAPSHOTS.md) · [Gallery examples](docs/EXAMPLES.md)
+- **Snapshots and examples.** Export **Snapshot JSON** to reopen the analysis offline. Use **Import snapshot** or pick a precomputed result under **Examples**. Screenshots and graph exports are separate from saved analyses. [Snapshot format](docs/snapshot-format.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 ## How it works
 
@@ -86,23 +86,45 @@ flowchart LR
     client --> layout["ELK layout worker"]
 ```
 
-Core owns graph construction and queries. The server acquires source and runs the analyzers. The browser renders the result and performs queries locally. [Architecture](ARCHITECTURE.md) · [Design decisions](docs/DECISIONS.md)
+The browser filters local folders and sends a ZIP. Express validates the archive or acquires the requested Git revision. Core discovers supported files and normalizes analyzer results. The browser runs graph queries locally and uses Cytoscape for rendering. Importing a snapshot or opening a gallery example bypasses acquisition and analysis.
 
-## Supported languages
+### Edges and evidence
+
+| Kind | Direction and meaning |
+|---|---|
+| `import` | The importing file points to the imported file. |
+| `include` | The including file points to a C or C++ header. |
+| `package` | The importing file points to a local package when the language resolves an import at package granularity. |
+| `call` | A caller points to its callee. Calls can be within one file or across files. |
+
+A `resolved` edge has a target established by the language analyzer. A `heuristic` edge uses evidence such as conventional module paths or root aliases. Unresolved and ambiguous sites appear in coverage or inspection details. Calls represent static relationships. Impact follows edges in reverse to find dependents.
+
+### Languages and coverage
+
+Structural analysis discovers files, declarations, and dependencies visible from source. Semantic analysis verifies bindings and call targets with a compiler or language tool. Python and Java can return structure and completed semantic results when their budget expires. The coverage panel shows what was examined in each language.
 
 <!-- cockpit-language-tiers -->
-| Language | Tier |
-|---|---|
-| JavaScript | Stable |
-| TypeScript | Stable |
-| Python | Stable |
-| Go | Stable |
-| Java | Experimental |
-| C | Experimental |
-| C++ | Experimental |
+| Language | Tier | Tool and evidence |
+| --- | --- | --- |
+| JavaScript | Stable | TypeScript compiler via ts-morph for imports, references, and calls. |
+| TypeScript | Stable | TypeScript compiler via ts-morph with project configuration and path aliases. |
+| Python | Stable | Python AST for structure and Jedi for project-aware resolution. |
+| Go | Stable | Go parser, packages, and types for package imports and calls. |
+| Java | Experimental | JDK parser for structure, JavaParser and JavaSymbolSolver for resolution. |
+| C | Experimental | Clang LibTooling for includes and semantic AST evidence. |
+| C++ | Experimental | Clang LibTooling for includes, declarations, and calls. |
 <!-- /cockpit-language-tiers -->
 
-Stable identifies the established analysis paths. Experimental identifies paths that are more sensitive to build metadata, classpaths, and compiler configuration. Use the coverage panel to check which files were verified in a particular analysis.
+### Limits and isolation
+
+| Resource | Default |
+| --- | --- |
+| Source ingestion | 50 MiB and 5,000 entries. Local folder uploads exclude unsupported paths before bundling. |
+| Timing | 60 seconds for Git acquisition or HTTP intake, 5 minutes for analysis. |
+| Native analyzer | Two concurrent containers, 1 GiB of memory per container, and 45 seconds per run. |
+| Snapshot | 32 MiB per import. Stored excerpts are capped at 480 UTF-16 code units per range and 512 KiB per result. |
+
+The backend listens on loopback by default. Native tools run offline in unprivileged Linux containers with read-only source. JavaScript and TypeScript run in a worker with the backend's host privileges. Saved snapshots can contain source excerpts. [Security and reporting](SECURITY.md)
 
 ## Verification
 
@@ -130,12 +152,7 @@ Start with **Overview** on large results. It groups directories before drawing t
 - Go runs offline. Vendor dependencies into the local module or workspace before analysis when it needs third-party modules.
 - C and C++ need a matching `compile_commands.json` for stronger include and call evidence. Without it, fallback settings can leave translation units unverified.
 - A heuristic edge is an inferred relationship. Unresolved sites do not become graph edges. Inspect the evidence and coverage before drawing conclusions.
-- Stored excerpts are capped at 480 UTF-16 code units per range and 512 KiB per result. The source location can still be available after the excerpt budget is exhausted. Snapshot input has a 32 MiB limit.
 - Analysis time and memory vary with workspace shape, the toolchain, and host load. Large monorepos can take much longer than small examples.
-
-## Security model
-
-The backend listens on loopback by default. Cockpit validates repository URLs and archives and treats source as data. Native tools run in unprivileged Linux containers with no network, a read-only source mount, and resource limits. JavaScript and TypeScript use a worker with the backend's host privileges. Saved snapshots can contain source excerpts. [Security and reporting](SECURITY.md)
 
 ## Development
 
@@ -150,7 +167,7 @@ The backend listens on loopback by default. Cockpit validates repository URLs an
 | `npm run test:demo` | Build and test the demo under a project subpath. |
 | `npm run snapshots:build` | Generate the gallery with a configured native image. |
 
-Install test Chromium with `npx playwright install chromium`. The default suites omit Docker and live network cases. See the [development guide](docs/DEVELOPMENT.md) for extended tests and workspace commands.
+Install test Chromium with `npx playwright install chromium`. The default suites omit Docker and live network cases. Set `COCKPIT_EXTENDED_TESTS=1` and the applicable settings in [.env.example](.env.example) to enable them.
 
 `client/` contains the browser app. `core/` owns graph construction and queries. `server/` contains ingestion and tooling, including `server/analyzers/`. `scripts/` contains repository-level utilities.
 
