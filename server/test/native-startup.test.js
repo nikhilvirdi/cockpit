@@ -152,7 +152,10 @@ test('both entry points serve TypeScript without Docker and report native failur
       assert.ok(native.every(item => item.diagnostics.some(message => /Docker executable|Configure the Cockpit/.test(message))));
       const readiness = await fetch(`${origin}/api/health/native`);
       assert.equal(readiness.status, 503);
-      assert.equal((await readiness.json()).code, code);
+      const body = await readiness.json();
+      assert.equal(body.requestId, readiness.headers.get('x-request-id'));
+      assert.equal(body.error.code, 'analyzer_unavailable');
+      assert.equal(body.error.details.reason, code);
     });
   }
 });
@@ -162,4 +165,49 @@ test('an explicit native health check still verifies a configured production ima
 }, async () => {
   await withBackend('index.js', { ...process.env, NODE_ENV: 'production', COCKPIT_ANALYZER_IMAGE: process.env.COCKPIT_TEST_ANALYZER_IMAGE },
     async origin => assert.deepEqual(await (await fetch(`${origin}/api/health/native`)).json(), { status: 'ready' }));
+});
+
+test('a fatal rejection stops intake and removes an active workspace', { timeout: 20_000 }, async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-fatal-test-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const backend = path.resolve(__dirname, '../src/index.js');
+  const repository = path.resolve(__dirname, '../src/repository.js');
+  const code = `
+    const repository = require.resolve(${JSON.stringify(repository)});
+    require(repository);
+    require.cache[repository].exports.cloneRepository = async (_url, target, { signal }) => {
+      process.send({ target });
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    };
+    require(${JSON.stringify(backend)}).startBackend().then(server => process.send({ port: server.address().port }));
+    process.on('message', () => { void Promise.reject(new Error('Fatal fixture')); });
+  `;
+  const child = spawn(process.execPath, ['-e', code], {
+    env: { ...process.env, COCKPIT_ANALYZER_IMAGE: '', HOST: '127.0.0.1', PORT: '0', TMP: root, TEMP: root, TMPDIR: root },
+    stdio: ['ignore', 'ignore', 'pipe', 'ipc']
+  });
+  let logs = '';
+  child.stderr.on('data', chunk => { logs += chunk; });
+  const exited = once(child, 'exit');
+  try {
+    const [{ port }] = await once(child, 'message');
+    const entering = once(child, 'message');
+    const request = fetch(`http://127.0.0.1:${port}/api/analyze`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ repoUrl: 'https://github.com/cockpit-fixtures/cleanup' })
+    });
+    const disconnected = assert.rejects(request);
+    const [{ target }] = await entering;
+    assert.equal(path.dirname(target).toLowerCase(), root.toLowerCase());
+    child.send('reject');
+    const [status] = await exited;
+    await disconnected;
+    assert.equal(status, 1);
+    assert.match(logs, /Cockpit fatal unhandled rejection/);
+    await assert.rejects(fs.stat(target), { code: 'ENOENT' });
+    assert.deepEqual(await fs.readdir(root), []);
+  } finally {
+    child.kill();
+    await exited;
+  }
 });

@@ -77,8 +77,11 @@ export default function ExportPopover({ cy, graph, appTheme, sourceName, view, r
         await exportEntireGraph(graph, sourceName, view, options, controller.signal);
       }
       onClose();
-    } catch (err) {
-      if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Graph export failed.');
+    } catch {
+      if (!controller.signal.aborted) {
+        setError(format === 'png' ? 'PNG export failed. Try a lower resolution or SVG export.'
+          : 'The graph could not be exported.');
+      }
     } finally {
       if (!controller.signal.aborted) setBusy(false);
     }

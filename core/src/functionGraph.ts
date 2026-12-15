@@ -1,7 +1,8 @@
 import * as path from 'path';
 import { isCommonJsRequire } from './commonJs';
 import { Project, ts } from 'ts-morph';
-import type { CallEvidence, CallableNode, FunctionCallEdge, FunctionGraph, GraphNode, SourceRange } from './types';
+import type { CallEvidence, CallableNode, FileDiagnostic, FunctionCallEdge, FunctionGraph, GraphNode, SourceRange } from './types';
+import { fileFailure } from './fileDiagnostics';
 import { toPosixPath } from './scanner';
 import { sourceRange } from './sourceRange';
 
@@ -98,7 +99,8 @@ export function buildFunctionGraph(
   graphNodes: GraphNode[],
   rootDir: string,
   configDiagnostics: Iterable<ts.Diagnostic>,
-  usedFallback: ReadonlySet<string>
+  usedFallback: ReadonlySet<string>,
+  fileDiagnostics: FileDiagnostic[] = []
 ): FunctionGraph {
   const program = project.getProgram().compilerObject;
   const checker = project.getTypeChecker().compilerObject;
@@ -268,8 +270,8 @@ export function buildFunctionGraph(
     }
   }
   for (const [source, file] of files) {
-    discover(source, file);
     try {
+      discover(source, file);
       const syntaxErrors = program.getSyntacticDiagnostics(source);
       const errors = program.getSemanticDiagnostics(source)
         .filter((diagnostic): diagnostic is ts.DiagnosticWithLocation =>
@@ -278,10 +280,9 @@ export function buildFunctionGraph(
         .sort((a, b) => a.start - b.start));
       for (const diagnostic of [...syntaxErrors, ...errors]) report(diagnostic);
     } catch (error) {
-      if (!isCompilerRecursion(error)) throw error;
       failedFiles.add(source);
-      diagnostics.push({ code: 0, reason: 'TypeScript exceeded its recursion limit while checking this file',
-        at: atNode(file, source) });
+      fileFailure(fileDiagnostics, file, 'semantic', isCompilerRecursion(error)
+        ? 'TypeScript exceeded its recursion limit while checking this file.' : 'The compiler could not check this file.');
     }
   }
 
@@ -544,10 +545,9 @@ export function buildFunctionGraph(
     try {
       recordWrite(target, assigned);
     } catch (error) {
-      if (!isCompilerRecursion(error)) throw error;
       failedFiles.add(source);
-      diagnostics.push({ code: 0, reason: 'TypeScript exceeded its recursion limit while checking a write',
-        at: atNode(files.get(source)!, target) });
+      fileFailure(fileDiagnostics, files.get(source)!, 'semantic', isCompilerRecursion(error)
+        ? 'TypeScript exceeded its recursion limit while checking a write.' : 'The compiler could not check a write.');
     }
   }
 
@@ -569,8 +569,11 @@ export function buildFunctionGraph(
         target = bind(expression, constructing);
       }
     } catch (error) {
-      if (!isCompilerRecursion(error)) throw error;
-      target = unresolved('TypeScript exceeded its recursion limit while resolving this call');
+      failedFiles.add(node.getSourceFile());
+      const reason = isCompilerRecursion(error) ? 'TypeScript exceeded its recursion limit while resolving this call'
+        : 'The compiler could not resolve this call';
+      fileFailure(fileDiagnostics, file, 'semantic', reason + '.');
+      target = unresolved(reason);
     }
     if (target.status === 'external') continue;
     const at = atNode(file, node);
@@ -621,7 +624,7 @@ export function buildFunctionGraph(
     moduleCalls,
     unresolved: unresolvedCalls,
     coverage: files.size === 0 ? 'unavailable'
-      : unresolvedCalls.length || diagnostics.length || files.size !== graphNodes.length ? 'partial' : 'complete',
+      : unresolvedCalls.length || diagnostics.length || failedFiles.size || files.size !== graphNodes.length ? 'partial' : 'complete',
     diagnostics
   };
 }

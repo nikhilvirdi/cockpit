@@ -11,6 +11,8 @@ const maxStderr = 128 * 1024;
 const maxSnapshotBytes = positiveLimit('MAX_SNAPSHOT_BYTES', 500 * 1024 * 1024);
 const maxSnapshotEntries = positiveLimit('MAX_SNAPSHOT_ENTRIES', 200000);
 const expiryLabel = 'io.cockpit.analyzer.expires-at';
+const ownerLabel = 'io.cockpit.analyzer.owner';
+const owner = randomUUID();
 const analyzerConcurrency = () => positiveLimit('ANALYZER_CONCURRENCY', 2, 2);
 let running = 0;
 const waiters = [];
@@ -62,9 +64,16 @@ function budgetEnvironment(checkpoints) {
   const minimum = positiveLimit('COCKPIT_SEMANTIC_MIN_MS', 16_000, 34_000);
   const maximum = positiveLimit('COCKPIT_SEMANTIC_MAX_MS', checkpoints ? 30_000 : 34_000, 34_000);
   const file = positiveLimit('COCKPIT_SEMANTIC_FILE_MS', 4000, 5000);
-  if (minimum > maximum) throw new Error('The minimum semantic budget exceeds the maximum.');
+  if (minimum > maximum) throw new Error('COCKPIT_SEMANTIC_MIN_MS cannot exceed COCKPIT_SEMANTIC_MAX_MS.');
   return [...(checkpoints ? ['--env', 'COCKPIT_NATIVE_STREAM=1'] : []), '--env', `COCKPIT_SEMANTIC_MIN_MS=${minimum}`,
     '--env', `COCKPIT_SEMANTIC_MAX_MS=${maximum}`, '--env', `COCKPIT_SEMANTIC_FILE_MS=${file}`];
+}
+
+function validateAnalyzerConfig() {
+  analyzerLimits();
+  analyzerConcurrency();
+  budgetEnvironment(true);
+  budgetEnvironment(false);
 }
 
 function containerOom(name, started) {
@@ -82,8 +91,24 @@ async function removeExpiredAnalyzers(command = dockerCommand, now = Date.now())
     return /^[a-f0-9]{12,64}$/.test(id) && /^\d{13}$/.test(expiry) && Number(expiry) < now ? [id] : [];
   });
   for (const id of expired) {
-    await command(['rm', '-f', id], { timeout: 6000 }).catch(() => {});
+    await removeContainer(id, command);
   }
+}
+
+async function removeContainer(id, command = dockerCommand) {
+  try {
+    await command(['rm', '-f', id], { timeout: 6000 });
+  } catch (error) {
+    if (!/no such container/i.test(error.stderr ?? '')) throw error;
+  }
+}
+
+async function removeOwnedAnalyzers(command = dockerCommand) {
+  const ids = await command(['ps', '-aq', '--filter', `label=${ownerLabel}=${owner}`]);
+  const removals = await Promise.allSettled(ids.split(/\r?\n/).filter(id => /^[a-f0-9]{12,64}$/.test(id))
+    .map(id => removeContainer(id, command)));
+  const errors = removals.filter(result => result.status === 'rejected').map(result => result.reason);
+  if (errors.length) throw new AggregateError(errors, 'Could not remove all owned analyzer containers.');
 }
 
 function runAnalyzerContainer(image, args, { mount, signal, timeout, maxOutput = maxResultBytes, checkpoints } = {}) {
@@ -99,7 +124,7 @@ function runAnalyzerContainer(image, args, { mount, signal, timeout, maxOutput =
   const release = mount ? undefined : reserveAnalyzerSlot();
   return new Promise((resolve, reject) => {
     const child = spawn('docker', [
-      'run', '--rm', '--pull=never', '--name', name, '--label', `${expiryLabel}=${expiry}`,
+      'run', '--rm', '--pull=never', '--name', name, '--label', `${expiryLabel}=${expiry}`, '--label', `${ownerLabel}=${owner}`,
       '--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
       '--log-driver=none', '--memory', limits.memory, '--memory-swap', limits.memory,
       '--pids-limit', limits.pids, '--cpus', limits.cpus,
@@ -111,20 +136,18 @@ function runAnalyzerContainer(image, args, { mount, signal, timeout, maxOutput =
     const chunks = [];
     let size = 0;
     const outputLimit = checkpoints ? Math.min(maxOutput, nativeResultByteLimit) : maxOutput;
+    const diagnostics = [];
     let stderr = 0;
     let failure;
     let remove;
     let closed = false;
-    const removeContainer = () => new Promise(resolve => {
-      execFile('docker', ['rm', '-f', name], { timeout: 6000, windowsHide: true }, error => resolve(!error));
-    });
     function stop(error) {
       if (failure || closed) return;
       failure = error;
-      remove = removeContainer().then(removed => {
-        child.kill();
-        return removed;
-      });
+      remove = removeContainer(name).then(() => true, cause => {
+        console.error('Could not stop an analyzer container.', cause);
+        return false;
+      }).finally(() => child.kill());
     }
     const abort = () => stop(signal.reason ?? new Error('Native analysis was canceled.'));
     signal?.addEventListener('abort', abort, { once: true });
@@ -138,37 +161,48 @@ function runAnalyzerContainer(image, args, { mount, signal, timeout, maxOutput =
       if (chunk.length > available) stop(new NativeRuntimeError('analyzer_output_limit', 'The isolated analyzer exceeded the JSON output limit.'));
     });
     child.stderr.on('data', chunk => {
+      if (stderr < maxStderr) diagnostics.push(chunk.subarray(0, maxStderr - stderr));
       stderr += chunk.length;
       if (stderr > maxStderr) stop(new NativeRuntimeError('analyzer_output_limit', 'The isolated analyzer exceeded the diagnostic output limit.'));
     });
     child.on('error', error => {
       failure ??= error.code === 'ENOENT'
-        ? new NativeRuntimeError('docker_executable_missing', 'The Docker executable is unavailable. Check that docker is on PATH.')
-        : new NativeRuntimeError('image_start_failed', 'Docker could not launch the isolated analyzer.');
+        ? new NativeRuntimeError('docker_executable_missing', 'The Docker executable is unavailable. Check that docker is on PATH.', { cause: error })
+        : new NativeRuntimeError('image_start_failed', 'Docker could not launch the isolated analyzer.', { cause: error });
     });
-    child.on('close', async code => {
+    let exit;
+    child.once('exit', (code, signal) => { exit = { code, signal }; });
+    async function finish(code, exitSignal) {
       closed = true;
       clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
       // The Docker client can be canceled while the daemon is still creating the container.
-      if (remove && !await remove) await removeContainer();
+      if (remove) {
+        await remove;
+        await removeContainer(name).catch(cause => console.error('Analyzer container cleanup failed.', cause));
+      }
       const bytes = Buffer.concat(chunks, size);
+      const cause = Object.assign(new Error('The Docker analyzer process stopped.'), {
+        ...(exit ?? { code, signal: exitSignal }), stderr: Buffer.concat(diagnostics).toString('utf8')
+      });
       if (signal?.aborted) return reject(signal.reason ?? failure);
       if (!failure && code === 0 && size) return resolve(checkpoints ? { bytes } : bytes);
       if (code === 125 || code === 126 || code === 127) failure ??= new NativeRuntimeError('image_start_failed',
-        'Docker could not start the configured local analyzer image. Check its entry point and Docker mount access.');
+        'Docker could not start the configured local analyzer image. Check its entry point and Docker mount access.', { cause });
+      const oom = !failure && code === 137 && await containerOom(name, started);
       if (checkpoints && bytes.subarray(0, 21).toString() === '{"frame":"structural"' && bytes.includes(10)) {
         const interruption = failure?.code === 'analyzer_timeout' ? 'deadline'
-          : !failure && code === 137 && await containerOom(name, started) ? 'memory' : 'error';
+          : oom ? 'memory' : 'error';
         if (signal?.aborted) return reject(signal.reason);
         return resolve({ bytes, interruption });
       }
       if (failure) return reject(failure);
-      if (code === 137) return reject(new NativeRuntimeError('analyzer_execution_failed',
-        'The isolated analyzer was killed (exit 137). It may have reached its memory limit.'));
-      if (code !== 0) return reject(new NativeRuntimeError('analyzer_execution_failed', 'The isolated analyzer exited unsuccessfully.'));
+      if (code === 137 || exitSignal === 'SIGKILL') return reject(new NativeRuntimeError(oom ? 'analyzer_memory_limit' : 'analyzer_killed',
+        oom ? 'The isolated analyzer exceeded its memory limit.' : 'The isolated analyzer was killed.', { cause }));
+      if (code !== 0) return reject(new NativeRuntimeError('analyzer_execution_failed', 'The isolated analyzer exited unsuccessfully.', { cause }));
       reject(new NativeRuntimeError('analyzer_output_invalid', 'The isolated analyzer returned an empty JSON result.'));
-    });
+    }
+    child.once('close', (code, signal) => { void finish(code, signal).catch(reject); });
   }).finally(release);
 }
 
@@ -248,7 +282,7 @@ function nativeProvider(outputDir) {
     signal?.throwIfAborted();
     const readiness = await readyImage(process.env.COCKPIT_ANALYZER_IMAGE);
     signal?.throwIfAborted();
-    if (readiness.status !== 'ready') throw new NativeRuntimeError(readiness.code, readiness.message);
+    if (readiness.status !== 'ready') throw new NativeRuntimeError(readiness.code, readiness.message, { cause: readiness.cause });
     const { image } = readiness;
     if (++attempts > 4) throw new NativeRuntimeError('analyzer_limit', 'The workspace reached its native analyzer run limit.');
     if (!path.isAbsolute(root) || !path.isAbsolute(outputDir) || /[,"\r\n]/.test(outputDir)) {
@@ -285,5 +319,5 @@ function nativeProvider(outputDir) {
   };
 }
 
-module.exports = { nativeProvider, runAnalyzerContainer, removeExpiredAnalyzers };
+module.exports = { nativeProvider, runAnalyzerContainer, removeExpiredAnalyzers, removeOwnedAnalyzers, validateAnalyzerConfig };
 

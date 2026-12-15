@@ -9,8 +9,8 @@ export default function ExampleGallery({ loading, onExample }: { loading: boolea
     const controller = new AbortController();
     void listExamples(controller.signal).then(items => {
       if (!controller.signal.aborted) setExamples(items);
-    }).catch(failure => {
-      if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'The example gallery could not be loaded.');
+    }).catch(() => {
+      if (!controller.signal.aborted) setError('The example gallery could not be loaded.');
     });
     return () => controller.abort();
   }, []);

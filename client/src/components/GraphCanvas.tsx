@@ -22,6 +22,7 @@ interface Props {
   layoutAnchor?: string;
   directories?: boolean;
   onSelect: (selection: Selection) => void;
+  onLayoutFailure: () => void;
 }
 
 type Viewport = { zoom: number; pan: Position; ids: Set<string> };
@@ -65,7 +66,7 @@ function fit(cy: Core) {
 }
 
 export default function GraphCanvas({
-  cyRef, nodes, edges, selection, viewKey, theme, resetTrigger, layoutAnchor, directories, onSelect,
+  cyRef, nodes, edges, selection, viewKey, theme, resetTrigger, layoutAnchor, directories, onSelect, onLayoutFailure,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const drawn = useRef({ viewKey: '', ids: new Set<string>(), pending: false });
@@ -74,6 +75,8 @@ export default function GraphCanvas({
   const manualPositions = useRef(new Map<string, Position>());
   const lastRevision = useRef('');
   const [status, setStatus] = useState('');
+  const [rendererFailed, setRendererFailed] = useState(false);
+  const reportLayoutFailure = useEffectEvent(onLayoutFailure);
   const [relayoutCount, setRelayoutCount] = useState(0);
   const [tooltip, setTooltip] = useState<{ node: ViewNode; x: number; y: number } | null>(null);
 
@@ -119,7 +122,7 @@ export default function GraphCanvas({
         boxSelectionEnabled: false,
       });
     } catch (error) {
-      queueMicrotask(() => setStatus('The graph renderer could not start. Use search and the inspector to explore.'));
+      queueMicrotask(() => setRendererFailed(true));
       console.error('Cockpit renderer initialization failed', error);
       return;
     }
@@ -294,7 +297,11 @@ export default function GraphCanvas({
     }
     queueMicrotask(() => { if (!controller.signal.aborted) setStatus('Arranging graph…'); });
 
-    void layoutGraph(cy, controller.signal).then(({ positions, routes }) => {
+    const attempt = () => layoutGraph(cy, controller.signal);
+    void attempt().catch(() => {
+      controller.signal.throwIfAborted();
+      return attempt();
+    }).then(({ positions, routes }) => {
       if (controller.signal.aborted || cy.destroyed()) return;
       const newAnchor = positions.get(anchorId);
       const offset: Position = sameView && anchor && newAnchor
@@ -335,16 +342,7 @@ export default function GraphCanvas({
     }).catch(error => {
       if (controller.signal.aborted || cy.destroyed()) return;
       console.error('Cockpit graph layout failed', error);
-      cy.edges().removeStyle('curve-style edge-distances segment-weights segment-distances');
-      cy.nodes(':childless').layout({ name: 'grid', fit: false, avoidOverlap: true, spacingFactor: 1.25 }).run();
-      for (const [id, pos] of manualPositions.current) {
-        const n = cy.getElementById(id);
-        if (n.length) n.position(pos);
-      }
-      fit(cy);
-      drawn.current.pending = false;
-      highlightSelection(cy, true);
-      setStatus('Layered layout unavailable. Showing a grid.');
+      reportLayoutFailure();
     });
 
     return () => controller.abort();
@@ -354,6 +352,8 @@ export default function GraphCanvas({
     const cy = cyRef.current;
     if (cy) highlight(cy, selection, !drawn.current.pending);
   }, [cyRef, selection]);
+
+  if (rendererFailed) throw new Error('The graph renderer could not start.');
 
   return (
     <div className="graph-canvas-container">

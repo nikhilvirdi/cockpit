@@ -1,4 +1,5 @@
 import * as path from 'path';
+import { fileFailure } from './fileDiagnostics';
 import {
   DependencyGraph,
   AnalyzedGraph,
@@ -85,12 +86,14 @@ export function analyzeDependencyGraph(
   const rootDir = path.resolve(options?.rootDir ?? context?.rootDir ?? process.cwd());
   const nodes = graph.nodes.map(node => ({ ...node, path: path.resolve(rootDir, node.path) }));
   const { edges } = graph;
-  const { project, diagnostics, fileConfigs, usedFallback } = context?.rootDir === rootDir
+  const { project, diagnostics, fileConfigs, usedFallback, fileDiagnostics } = context?.rootDir === rootDir
     ? context : createAnalysisProject(rootDir, nodes.map(node => node.path));
   const compiler = project.getProgram().compilerObject;
-  const functionGraph = buildFunctionGraph(project, nodes, rootDir, diagnostics, usedFallback);
+  const functionGraph = buildFunctionGraph(project, nodes, rootDir, diagnostics, usedFallback, fileDiagnostics);
+  const symbolUsage = traceSymbolUsages(project, nodes, edges, rootDir, fileConfigs, fileDiagnostics);
   const unresolved = new Set(graph.dependencyIssues?.map(issue => issue.at.file));
   for (const diagnostic of functionGraph.diagnostics) if (diagnostic.at) unresolved.add(diagnostic.at.file);
+  for (const { file } of fileDiagnostics) unresolved.add(file);
   const coverage = (['javascript', 'typescript'] as const).flatMap(language => {
     const files = nodes.filter(node => languageOf(node.id) === language);
     const excluded = (context?.excludedFiles ?? []).filter(file => languageOf(file) === language);
@@ -101,9 +104,16 @@ export function analyzeDependencyGraph(
     for (const file of files) {
       const source = project.getSourceFile(file.path)?.compilerNode;
       if (!source) skipped.set(file.id, 'unsupported');
-      else if (compiler.getSyntacticDiagnostics(source).length) skipped.set(file.id, 'parse-error');
-      else if (unresolved.has(file.id)) skipped.set(file.id, 'unresolved-symbols');
-      else analyzed.add(file.id);
+      else {
+        try {
+          if (compiler.getSyntacticDiagnostics(source).length) skipped.set(file.id, 'parse-error');
+          else if (unresolved.has(file.id)) skipped.set(file.id, 'unresolved-symbols');
+          else analyzed.add(file.id);
+        } catch {
+          skipped.set(file.id, 'analyzer-failed');
+          fileFailure(fileDiagnostics, file.id, 'semantic', 'The compiler could not read diagnostics for this file.');
+        }
+      }
     }
     return [languageCoverage(language, 'ts-morph', [...files.map(file => file.id), ...excluded], analyzed, skipped, [],
       !!files.length && functionGraph.coverage === 'unavailable')];
@@ -115,7 +125,8 @@ export function analyzeDependencyGraph(
     ...(graph.dependencyIssues && { dependencyIssues: graph.dependencyIssues }),
     ...(graph.externalImports && { externalImports: graph.externalImports }),
     analysis: { cycles: detectCycles(nodes, edges) },
-    symbolUsage: traceSymbolUsages(project, nodes, edges, rootDir, fileConfigs),
+    symbolUsage,
+    ...(fileDiagnostics.length && { fileDiagnostics }),
     functionGraph,
     ...(coverage.length && { languageCoverage: coverage })
   };

@@ -14,7 +14,7 @@ export const nativeTools: Record<NativeLanguage, string> = {
 
 /** An analyzer failure with an operator-facing message safe to include in coverage. */
 export class NativeAnalysisError extends Error {
-  constructor(readonly code: string, message: string) { super(message); }
+  constructor(readonly code: string, message: string, options?: ErrorOptions) { super(message, options); }
 }
 
 export interface NativeGraph {
@@ -65,49 +65,56 @@ export function readNativeResult(bytes: Uint8Array, language: NativeLanguage, in
     'The isolated analyzer result exceeds the byte limit.');
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let raw: unknown;
-  let text: string;
-  try {
-    // An interrupted writer may leave a partial UTF-8 sequence after its last complete checkpoint.
-    text = decoder.decode(interruption ? bytes.subarray(0, bytes.lastIndexOf(10) + 1) : bytes);
-  } catch {
-    throw new NativeAnalysisError('analyzer_output_invalid', 'The isolated analyzer returned invalid JSON.');
-  }
   let semanticDone: unknown[] | undefined;
   let stopReason = interruption;
-  const newline = text.indexOf('\n');
-  if (text.startsWith('{"frame":"structural"')) {
+  let malformed = 0;
+  const prefix = '{"frame":"structural"';
+  if (String.fromCharCode(...bytes.subarray(0, prefix.length)) === prefix) {
+    const newline = bytes.indexOf(10);
     if (newline < 0) throw invalidStream();
+    let header: unknown;
     try {
-      const header = JSON.parse(text.slice(0, newline));
-      if (!isObject(header) || header.frame !== 'structural') throw invalidStream();
-      raw = header;
-      semanticDone = [];
-      let ended = false;
-      for (const line of text.slice(newline + 1).split('\n')) {
-        if (!line) continue;
-        const item: unknown = JSON.parse(line);
-        if (!isObject(item) || ended) throw invalidStream();
-        if (item.frame === 'end') {
-          ended = true;
-          if (item.stopReason != null && item.stopReason !== 'deadline' && item.stopReason !== 'memory' && item.stopReason !== 'error') throw invalidStream();
-          stopReason = item.stopReason as TierResult['stopReason'];
-        } else if (item.frame === 'semantic' && typeof item.done === 'string') {
-          semanticDone.push(item.done);
-          for (const key of streamedTables) {
-            if (item[key] == null) continue;
-            const target = rows(header[key]);
-            for (const value of rows(item[key])) target.push(value);
-            header[key] = rows(target);
-          }
-        } else throw invalidStream();
-      }
-      if (!ended && !interruption) throw invalidStream();
+      header = JSON.parse(decoder.decode(bytes.subarray(0, newline)));
     } catch {
       throw invalidStream();
     }
+    if (!isObject(header) || header.frame !== 'structural') throw invalidStream();
+    raw = header;
+    semanticDone = [];
+    const tables = streamedTables.map(key => rows(header[key]));
+    let ended = false;
+    for (let offset = newline + 1; offset < bytes.length;) {
+      const end = bytes.indexOf(10, offset);
+      if (end < 0) {
+        malformed++;
+        break;
+      }
+      const line = bytes.subarray(offset, end);
+      offset = end + 1;
+      if (!line.length) continue;
+      try {
+        const item: unknown = JSON.parse(decoder.decode(line));
+        if (!isObject(item) || ended) throw invalidStream();
+        if (item.frame === 'end') {
+          if (item.stopReason != null && item.stopReason !== 'deadline' && item.stopReason !== 'memory' && item.stopReason !== 'error') throw invalidStream();
+          ended = true;
+          stopReason ??= item.stopReason as TierResult['stopReason'];
+        } else if (item.frame === 'semantic' && typeof item.done === 'string' && semanticDone.length < 200_000) {
+          const additions = streamedTables.map(key => rows(item[key]));
+          if (additions.some((values, index) => tables[index].length + values.length > 200_000)) throw invalidStream();
+          semanticDone.push(item.done);
+          additions.forEach((values, index) => { for (const value of values) tables[index].push(value); });
+        } else throw invalidStream();
+      } catch {
+        malformed++;
+      }
+    }
+    streamedTables.forEach((key, index) => { header[key] = tables[index]; });
+    if (!ended) stopReason ??= 'error';
+    if (malformed) stopReason ??= 'error';
   } else {
     if (interruption) throw invalidStream();
-    try { raw = JSON.parse(text); }
+    try { raw = JSON.parse(decoder.decode(bytes)); }
     catch { throw new NativeAnalysisError('analyzer_output_invalid', 'The isolated analyzer returned invalid JSON.'); }
   }
   if (!isObject(raw) || typeof raw.version !== 'number' || typeof raw.tool !== 'string' || !Object.hasOwn(raw, 'files')) {
@@ -120,7 +127,7 @@ export function readNativeResult(bytes: Uint8Array, language: NativeLanguage, in
   if (raw.stopReason === 'deadline' || raw.stopReason === 'memory' || raw.stopReason === 'error') stopReason ??= raw.stopReason;
   return { files: rows(raw.files), fileSkips: rows(raw.fileSkips), packages: rows(raw.packages), callables: rows(raw.callables),
     dependencies: rows(raw.dependencies), dependencyIssues: rows(raw.dependencyIssues), externalImports: rows(raw.externalImports),
-    calls: rows(raw.calls), diagnostics: rows(raw.diagnostics), semanticDone: semanticDone && rows(semanticDone), stopReason,
+    calls: rows(raw.calls), diagnostics: rows(raw.diagnostics), semanticDone: semanticDone && rows(semanticDone), stopReason, malformed,
     partialTypeFiles: Object.hasOwn(raw, 'partialTypeFiles') ? rows(raw.partialTypeFiles) : undefined,
     callSites: isObject(raw.callSites) && typeof raw.callSites.resolved === 'number' && typeof raw.callSites.total === 'number' &&
       Number.isSafeInteger(raw.callSites.resolved) && Number.isSafeInteger(raw.callSites.total) &&
@@ -343,6 +350,7 @@ export function normalizeNative(root: string, language: NativeLanguage, files: G
   result.functions.moduleCalls.sort((a, b) => compare(a.at, b.at) || a.callee.localeCompare(b.callee));
   result.functions.unresolved.sort((a, b) => compare(a.at, b.at) || a.reason.localeCompare(b.reason));
   const diagnostics = new Set(input.diagnostics.filter((item): item is string => typeof item === 'string').slice(0, 100).map(cleanDiagnostic));
+  if (input.malformed) diagnostics.add(`Ignored ${input.malformed} malformed or incomplete analyzer records.`);
   if (rejected) diagnostics.add('Some analyzer evidence did not match the verified workspace or result contract.');
   if (files.length > verified.size) diagnostics.add('Some discovered source files were outside the analyzer coverage.');
   const skipped = new Map<string, SkipReason>();

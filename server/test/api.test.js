@@ -9,6 +9,7 @@ const fixture = path.resolve(__dirname, '../../core/test/fixtures/multilang');
 const fixtureUrl = 'https://github.com/cockpit-test/native-fixture.git';
 const fixtureCommit = '9876543210abcdef9876543210abcdef98765432';
 const blockedUrl = 'https://github.com/cockpit-test/waiting.git';
+const rejectedUrl = 'https://github.com/cockpit-test/rejected.git';
 let reportBlocked;
 const extended = process.env.COCKPIT_EXTENDED_TESTS === '1';
 // Keep the mixed fixture deterministic while using the real Git path for public URL failures.
@@ -28,10 +29,22 @@ require.cache[require.resolve('../src/repository')].exports = { ...acquisition, 
     });
     return;
   }
+  if (url === rejectedUrl) throw new Error('Private /srv/cockpit/src and C:\\private\\src');
   return acquisition.cloneRepository(url, target, options);
 } };
 const app = require('../src/index');
 require.cache[require.resolve('../src/repository')].exports = acquisition;
+
+async function expectFailure(response, status, code) {
+  assert.equal(response.status, status);
+  const body = await response.json();
+  assert.match(body.requestId, /^[a-f\d-]{36}$/);
+  assert.equal(body.requestId, response.headers.get('x-request-id'));
+  assert.deepEqual(Object.keys(body.error).sort(), ['code', 'details', 'hint', 'message']);
+  assert.equal(body.error.code, code);
+  assert.doesNotMatch(JSON.stringify(body), /\/srv\/|[A-Z]:\\|Error:|\\n\s+at /);
+  return body.error;
+}
 
 async function runTests() {
   const server = http.createServer(app);
@@ -53,8 +66,7 @@ async function runTests() {
       const response = await fetch(`${baseUrl}/api/analyze`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repoUrl }),
       });
-      assert.strictEqual(response.status, 400, repoUrl);
-      await response.json();
+      await expectFailure(response, 400, 'invalid_repository_url');
     }
     // 1. Health check
     const healthRes = await fetch(`${baseUrl}/api/health`, { headers: { Origin: 'https://example.test' } });
@@ -65,8 +77,11 @@ async function runTests() {
     const healthJson = await healthRes.json();
     assert.strictEqual(healthJson.status, 'ok');
     const nativeHealth = await fetch(`${baseUrl}/api/health/native`);
-    assert.strictEqual(nativeHealth.status, 503);
-    assert.strictEqual((await nativeHealth.json()).code, 'image_not_configured');
+    assert.equal((await expectFailure(nativeHealth, 503, 'analyzer_unavailable')).details.reason, 'image_not_configured');
+    await expectFailure(await fetch(`${baseUrl}/api/unknown`), 404, 'route_not_found');
+    await expectFailure(await fetch(`${baseUrl}/api/analyze`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repoUrl: rejectedUrl })
+    }), 500, 'internal_error');
 
     // 2. Reject missing body on /api/analyze
     const emptyRes = await fetch(`${baseUrl}/api/analyze`, {
@@ -86,8 +101,7 @@ async function runTests() {
     const malformedJson = await fetch(`${baseUrl}/api/analyze`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{'
     });
-    assert.strictEqual(malformedJson.status, 400);
-    assert.deepStrictEqual(await malformedJson.json(), { error: 'Invalid JSON request body.' });
+    assert.equal((await expectFailure(malformedJson, 400, 'invalid_request')).message, 'Invalid JSON request body.');
 
     if (extended) {
       const notFoundRes = await fetch(`${baseUrl}/api/analyze`, {
@@ -95,7 +109,7 @@ async function runTests() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ repoUrl: 'https://github.com/nonexistent-owner-abc1234/nonexistent-repo-xyz987' })
       });
-      assert.strictEqual(notFoundRes.status, 422, 'Non-existent repo should return 422');
+      await expectFailure(notFoundRes, 404, 'repository_not_found');
     }
 
     // 5. Upload endpoint: reject missing file
@@ -112,7 +126,14 @@ async function runTests() {
       method: 'POST',
       body: badFormData
     });
-    assert.strictEqual(badZipRes.status, 400, 'Corrupt zip buffer should return 400');
+    await expectFailure(badZipRes, 400, 'invalid_archive');
+    const truncated = new AdmZip();
+    truncated.addFile('entry.ts', Buffer.from('export const first = 1;'));
+    for (const bytes of [Buffer.alloc(0), truncated.toBuffer().subarray(0, 40)]) {
+      const form = new FormData();
+      form.append('bundle', new Blob([bytes]), 'broken.zip');
+      await expectFailure(await fetch(`${baseUrl}/api/analyze-upload`, { method: 'POST', body: form }), 400, 'invalid_archive');
+    }
 
     // 7. Upload endpoint: reject zip-slip path traversal attempt
     const slipZip = new AdmZip();
@@ -125,7 +146,7 @@ async function runTests() {
       method: 'POST',
       body: slipFormData
     });
-    assert.strictEqual(slipRes.status, 400, 'Zip-slip attempt should be rejected with 400');
+    await expectFailure(slipRes, 400, 'unsafe_archive');
 
     const linkZip = new AdmZip();
     linkZip.addFile('link.ts', Buffer.from('../outside.ts'));
@@ -165,7 +186,7 @@ async function runTests() {
         enteredTimeout = setTimeout(() => reject(new Error('Both clone requests must reach acquisition.')), 5000);
       })]);
       const rejected = await submit(AbortSignal.timeout(5000));
-      assert.strictEqual(rejected.status, 503);
+      await expectFailure(rejected, 503, 'server_busy');
       assert.ok(rejected.headers.has('retry-after'));
       assert.strictEqual((await fetch(`${baseUrl}/api/health`)).status, 200);
     } finally {
@@ -188,8 +209,7 @@ async function runTests() {
     process.env.ANALYSIS_TIMEOUT_MS = '100';
     try {
       const timedOut = await submit(AbortSignal.timeout(5000));
-      assert.equal(timedOut.status, 504);
-      assert.deepEqual(await timedOut.json(), { error: 'Analysis exceeded the time limit.' });
+      assert.equal((await expectFailure(timedOut, 504, 'analyzer_timeout')).message, 'Analysis exceeded the time limit.');
     } finally {
       if (analysisTimeout === undefined) delete process.env.ANALYSIS_TIMEOUT_MS;
       else process.env.ANALYSIS_TIMEOUT_MS = analysisTimeout;
@@ -198,18 +218,15 @@ async function runTests() {
     const streamController = new AbortController();
     const acquiring = new Promise(resolve => { reportBlocked = (target, signal) => resolve({ target, signal }); });
     try {
-      const response = await fetch(`${baseUrl}/api/analyze`, {
+      const response = fetch(`${baseUrl}/api/analyze`, {
         method: 'POST', signal: streamController.signal,
         headers: { 'Content-Type': 'application/json', Accept: analysisStream },
         body: JSON.stringify({ repoUrl: blockedUrl }),
       });
-      assert.equal(response.headers.get('content-encoding'), 'gzip');
-      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-      const { value } = await reader.read();
-      assert.equal(value, '{"stage":"acquire"}\n');
+      const canceled = assert.rejects(response, { name: 'AbortError' });
       const { target, signal } = await acquiring;
       streamController.abort();
-      await assert.rejects(reader.read(), { name: 'AbortError' });
+      await canceled;
       for (let attempt = 0; attempt < 200; attempt++) {
         if (signal.aborted && !await fs.stat(target).catch(() => false)) break;
         await new Promise(resolve => setTimeout(resolve, 25));
@@ -244,7 +261,7 @@ async function runTests() {
       method: 'POST', headers: { Accept: analysisStream }, body: validFormData,
     });
     const records = (await streamedUpload.text()).trimEnd().split('\n').map(JSON.parse);
-    assert.deepStrictEqual(records.slice(0, -1).map(event => event.stage), ['acquire', 'discover', 'javascript', 'build', 'transfer']);
+    assert.deepStrictEqual(records.slice(0, -1).map(event => event.stage), ['discover', 'javascript', 'build', 'transfer']);
     assert.deepStrictEqual(records.at(-1).result, validData);
     assert.deepStrictEqual(validData.source, { kind: 'upload' });
     assert.deepStrictEqual(validData.exclusions, [
@@ -396,8 +413,7 @@ async function runTests() {
       method: 'POST',
       body: largeFilesFormData
     });
-    assert.strictEqual(largeFilesRes.status, 413, 'Zip with >5000 entries should be rejected');
-    assert.match((await largeFilesRes.json()).error, /too many entries/);
+    assert.equal((await expectFailure(largeFilesRes, 413, 'too_many_files')).details.limit, 5000);
 
     const large50MbZip = new AdmZip();
     large50MbZip.addFile('vendor/modules.txt', Buffer.from('# example.test/dependency v1.0.0\n'));
@@ -408,8 +424,7 @@ async function runTests() {
       method: 'POST',
       body: large50MbFormData
     });
-    assert.strictEqual(large50MbRes.status, 413, 'Zip expanding beyond 50 MiB should be rejected');
-    assert.match((await large50MbRes.json()).error, /Expanded zip/);
+    await expectFailure(large50MbRes, 413, 'repository_too_large');
 
     // 10. Upload endpoint: reject file exceeding size cap (413)
     // Spawn temporary app instance with lower size cap to test multer rejection cleanly
@@ -428,17 +443,28 @@ async function runTests() {
         method: 'POST',
         body: oversizedForm
       });
-      assert.strictEqual(oversizedRes.status, 413, 'Oversized file should be rejected with 413');
-      const oversizedJson = await oversizedRes.json();
-      assert.ok(oversizedJson.error.includes('exceeds the maximum size limit'), 'Error message should mention size limit');
+      await expectFailure(oversizedRes, 413, 'repository_too_large');
       const expandedZip = new AdmZip();
       expandedZip.addFile('first.py', Buffer.alloc(700, 'x'));
       expandedZip.addFile('second.py', Buffer.alloc(700, 'x'));
       const expandedForm = new FormData();
       expandedForm.append('bundle', new Blob([expandedZip.toBuffer()], { type: 'application/zip' }), 'expanded.zip');
       const expandedRes = await fetch(`${lowCapUrl}/api/analyze-upload`, { method: 'POST', body: expandedForm });
-      assert.strictEqual(expandedRes.status, 413);
-      assert.match((await expandedRes.json()).error, /Expanded zip/);
+      await expectFailure(expandedRes, 413, 'repository_too_large');
+
+      const multipart = Buffer.concat([
+        Buffer.alloc(70 * 1024, 32),
+        Buffer.from('\r\n--test-boundary\r\nContent-Disposition: form-data; name="bundle"; filename="small.zip"\r\n\r\n'),
+        validZip.toBuffer(), Buffer.from('\r\n--test-boundary--\r\n')
+      ]);
+      const chunked = await fetch(`${lowCapUrl}/api/analyze-upload`, {
+        method: 'POST', duplex: 'half', headers: { 'Content-Type': 'multipart/form-data; boundary=test-boundary' },
+        body: new ReadableStream({ start(controller) {
+          for (let offset = 0; offset < multipart.length; offset += 1024) controller.enqueue(multipart.subarray(offset, offset + 1024));
+          controller.close();
+        } })
+      });
+      await expectFailure(chunked, 413, 'repository_too_large');
     } finally {
       lowCapServer.close();
       if (savedLimit !== undefined) {

@@ -1,10 +1,3 @@
-class IngestionError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
-
 function positiveLimit(name, fallback, maximum = Number.MAX_SAFE_INTEGER) {
   const value = process.env[name];
   if (value === undefined || value === '') return fallback;
@@ -23,4 +16,4 @@ function ingestionLimits() {
   };
 }
 
-module.exports = { IngestionError, ingestionLimits, positiveLimit };
+module.exports = { ingestionLimits, positiveLimit };

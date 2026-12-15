@@ -125,7 +125,7 @@ export function overviewProjection(tree: DirectoryTree, scope: DirectoryScope) {
   return coarser.limited ? { ...requested, coarser: false } : { ...coarser, coarser: true };
 }
 
-export function rankOverview(projection: ReturnType<typeof overviewProjection>) {
+export function rankOverview(projection: Pick<ReturnType<typeof overviewProjection>, 'nodes' | 'edges'>) {
   const counts = new Map<string, number>();
   for (const { source, target, members } of projection.edges) {
     const weight = members?.length ?? 1;

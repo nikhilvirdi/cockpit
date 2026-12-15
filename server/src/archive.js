@@ -5,8 +5,8 @@ const path = require('node:path');
 const { Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { crc32 } = require('node:zlib');
-const { openPromise } = require('yauzl');
-const { IngestionError } = require('./ingestion');
+const { openPromise, getFileNameLowLevel, validateFileName } = require('yauzl');
+const { CockpitError } = require('./errors');
 
 const MAX_PATH_DEPTH = 64;
 
@@ -18,11 +18,13 @@ function outputPath(entry, target, directory) {
   const name = directory ? entry.fileName.slice(0, -1) : entry.fileName;
   const parts = name.split('/');
   const type = (entry.externalFileAttributes >>> 16) & 0o170000;
-  if (parts.length > MAX_PATH_DEPTH) throw new IngestionError(413, 'Zip entry exceeds the maximum path depth.');
+  if (parts.length > MAX_PATH_DEPTH) throw new CockpitError('unsafe_archive', {
+    status: 413, message: 'A ZIP entry exceeds the maximum path depth.'
+  });
   if ((type !== 0 && type !== (directory ? 0o040000 : 0o100000))
     || parts.some(part => !part || /[. ]$|[<>:"|?*\x00-\x1f]/.test(part)
       || /^(con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])(?:[ .]|$)/i.test(part))) {
-    throw new IngestionError(400, 'Unsafe path or file type in zip archive.');
+    throw new CockpitError('unsafe_archive');
   }
   return path.join(target, ...parts);
 }
@@ -30,23 +32,27 @@ function outputPath(entry, target, directory) {
 async function extractZip(archive, target, { maxBytes, maxFiles, signal }) {
   signal.throwIfAborted();
   try {
-    const zip = await openPromise(archive, { autoClose: false, strictFileNames: true });
+    const zip = await openPromise(archive, { autoClose: false, decodeStrings: false });
     try {
-      if (zip.entryCount > maxFiles) throw new IngestionError(413, `Zip contains too many entries (${maxFiles} limit).`);
+      if (zip.entryCount > maxFiles) throw new CockpitError('too_many_files', { details: { count: zip.entryCount, limit: maxFiles } });
       let bytes = 0;
       let compressed = 0;
       for await (const entry of zip.eachEntry()) {
         signal.throwIfAborted();
+        entry.fileName = getFileNameLowLevel(entry.generalPurposeBitFlag, entry.fileName, entry.extraFields, true);
+        if (validateFileName(entry.fileName)) throw new CockpitError('unsafe_archive');
         const directory = entry.fileName.endsWith('/');
         const file = outputPath(entry, target, directory);
         bytes += entry.uncompressedSize;
         compressed += entry.compressedSize;
-        if (bytes > maxBytes) throw new IngestionError(413, 'Expanded zip exceeds the maximum size limit.');
+        if (bytes > maxBytes) throw new CockpitError('repository_too_large', {
+          message: 'The expanded ZIP archive exceeds the size limit.', details: { measuredBytes: bytes, limitBytes: maxBytes }
+        });
         if (suspiciousCompression(entry.uncompressedSize, entry.compressedSize) || suspiciousCompression(bytes, compressed)) {
-          throw new IngestionError(400, 'Suspicious compression ratio detected in zip archive.');
+          throw new CockpitError('unsafe_archive', { message: 'The ZIP archive exceeds the compression ratio limit.' });
         }
         if (directory) {
-          if (entry.uncompressedSize !== 0) throw new IngestionError(400, 'Invalid zip directory entry.');
+          if (entry.uncompressedSize !== 0) throw new CockpitError('invalid_archive', { message: 'A ZIP directory contains file data.' });
           await mkdir(file, { recursive: true });
           continue;
         }
@@ -60,7 +66,7 @@ async function extractZip(archive, target, { maxBytes, maxFiles, signal }) {
             callback(null, chunk);
           },
           flush(callback) {
-            callback(checksum === entry.crc32 ? undefined : new IngestionError(400, 'Invalid zip entry checksum.'));
+            callback(checksum === entry.crc32 ? undefined : new CockpitError('invalid_archive', { message: 'A ZIP entry failed its checksum.' }));
           }
         });
         await pipeline(input, verify, createWriteStream(file, { flags: 'wx' }), { signal });
@@ -71,11 +77,11 @@ async function extractZip(archive, target, { maxBytes, maxFiles, signal }) {
       await closed;
     }
   } catch (error) {
-    if (signal.aborted || error instanceof IngestionError) throw error;
+    if (signal.aborted || error instanceof CockpitError) throw error;
     if (error.code === 'ENOSPC') {
-      throw new IngestionError(507, 'Insufficient disk space available on server to extract archive.');
+      throw new CockpitError('internal_error', { status: 507, cause: error });
     }
-    throw new IngestionError(400, 'Invalid zip archive: failed to extract the bundle.');
+    throw new CockpitError('invalid_archive', { cause: error });
   }
 }
 

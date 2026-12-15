@@ -160,6 +160,19 @@ Start with **Overview** on large results. It groups directories before drawing t
 - A heuristic edge is an inferred relationship. Unresolved sites do not become graph edges. Inspect the evidence and coverage before drawing conclusions.
 - Analysis time and memory vary with workspace shape, the toolchain, and host load. Large monorepos can take much longer than small examples.
 
+## Troubleshooting
+
+| Message | What to do |
+| --- | --- |
+| The analysis server cannot be reached. | Run `npm run start:server:production` and check that Vite uses the same `PORT`. |
+| The repository could not be opened. | Check the GitHub URL and repository visibility. Use a local folder for private code. |
+| The repository exceeds the size limit. | Check the reported size and limit. Select a smaller folder or remove large inputs. |
+| The analysis server is busy. | Wait a few seconds, then choose **Retry analysis**. |
+| The native analyzer is unavailable. | Start Docker in Linux-container mode and configure the pinned analyzer image. |
+| Analysis exceeded the time limit. | Retry with a smaller folder or a narrower portion of the repository. |
+| The ZIP archive could not be read. | Select the source folder again or create a fresh ZIP with the source files. |
+| The server could not complete the request. | Open **Details** and copy the request ID to locate the failure in the server log. |
+
 ## Development
 
 | Command | Use |

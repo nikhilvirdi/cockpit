@@ -54,7 +54,7 @@ async function open(t, { viewport = { width: 1450, height: 940 }, workerFailure 
       !/network error|ERR_|Failed to load resource/.test(message.text())) errors.push(message.text());
   });
   await page.addInitScript(({ workerFailure, measureLayout }) => {
-    window.explorerWorkers = { started: 0, active: 0 };
+    window.explorerWorkers = { started: 0, active: 0, attempts: 0 };
     window.overviewTimings = [];
     const fetchResponse = window.fetch;
     window.fetch = async (...args) => {
@@ -68,6 +68,7 @@ async function open(t, { viewport = { width: 1450, height: 940 }, workerFailure 
     const BaseWorker = window.Worker;
     window.Worker = class extends BaseWorker {
       constructor(...args) {
+        window.explorerWorkers.attempts++;
         if (workerFailure) throw new Error('Worker rejected by test');
         super(...args);
         window.explorerWorkers.started++;
@@ -614,7 +615,7 @@ test('starts empty, blocks duplicate submissions and retains results through fai
   await page.route('**/api/analyze-upload', async route => {
     if (++uploads === 2) return route.fulfill({ json: { nodes: [{ id: 'retried.ts' }], edges: [] } });
     await localResponse;
-    await route.fulfill({ status: 422, json: { error: 'This folder could not be analyzed.' } });
+    await route.fulfill({ status: 500, json: errorEnvelope('analyzer_failed') });
   });
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Select folder' }).click();
@@ -626,7 +627,7 @@ test('starts empty, blocks duplicate submissions and retains results through fai
   assert.equal(await page.getByRole('complementary', { name: 'File inspector' }).count(), 1);
   assert.equal(await page.getByRole('searchbox').inputValue(), 'first.ts');
   releaseLocal();
-  await page.getByRole('alert').getByText('This folder could not be analyzed.').waitFor();
+  await page.getByRole('alert').getByText('The analyzer could not complete this analysis. Retry or try a smaller folder.').waitFor();
   assert.equal(await loading.count(), 0);
   assert.deepEqual((await canvasState(page)).nodes.map(node => node.id), ['first.ts']);
   await page.getByRole('button', { name: 'Retry analysis' }).click();
@@ -1085,18 +1086,88 @@ test('handles incomplete and empty responses at a narrow viewport', async t => {
   await page.unroute('**/api/analyze');
   await page.route('**/api/analyze', route => route.fulfill({ json: { nodes: false, edges: [] } }));
   await analyze(page);
-  await page.getByRole('alert').getByText('The server returned an invalid dependency graph.').waitFor();
+  await page.getByRole('alert').getByText('The analysis server returned an unexpected response.').waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 420);
   assert.deepEqual(errors, []);
 });
 
-test('layout failure falls back to a usable grid', async t => {
+test('layout failure retries once and falls back to ranked results', async t => {
   const { page, errors } = await open(t, { workerFailure: true });
   await chooseFolder(page, cycles);
-  await page.getByText('Layered layout unavailable. Showing a grid.').waitFor();
+  await page.getByText('Graph layout is unavailable. Showing ranked results.').waitFor();
+  assert.equal(await page.evaluate(() => window.explorerWorkers.attempts), 2);
+  await page.getByRole('region', { name: 'Ranked overview' }).waitFor();
   await search(page, 'node1.ts');
   await page.getByRole('complementary', { name: 'File inspector' }).waitFor();
   assert.equal(errors.filter(error => error.includes('Cockpit graph layout failed')).length, 1);
+});
+
+function errorEnvelope(code, details = null) {
+  return { requestId: 'test-request-id', error: { code, message: 'Private backend diagnostic', hint: null, details } };
+}
+
+test('common analysis failures expose retry and typed details', async t => {
+  const { page } = await open(t);
+  const cases = [
+    [413, 'repository_too_large', /60 MiB.*50 MiB.*src\/main.ts/,
+      { measuredBytes: 60 * 1048576, limitBytes: 50 * 1048576, largest: [{ path: 'src/main.ts', bytes: 30 * 1048576 }] }],
+    [404, 'repository_not_found', /The repository could not be opened/],
+    [503, 'server_busy', /The analysis server is busy/],
+    [503, 'analyzer_unavailable', /The native analyzer is unavailable/]
+  ];
+  for (const [status, code, message, details] of cases) {
+    await page.route('**/api/analyze', route => route.fulfill({
+      status, headers: { 'X-Request-Id': 'test-request-id' }, json: errorEnvelope(code, details)
+    }));
+    await page.getByLabel('Repository URL').fill(defaultRepo);
+    await page.getByRole('button', { name: 'Analyze repository' }).click();
+    const alert = page.getByRole('alert');
+    await alert.getByText(message).waitFor();
+    await alert.getByRole('button', { name: 'Retry analysis' }).waitFor();
+    assert.equal(await alert.locator('details').getAttribute('open'), null);
+    await alert.getByText('Details', { exact: true }).click();
+    await alert.getByText(code, { exact: true }).waitFor();
+    await alert.getByText('test-request-id', { exact: true }).waitFor();
+    await alert.getByRole('button', { name: 'Copy error details' }).waitFor();
+    assert.doesNotMatch(await alert.textContent(), /Private backend diagnostic/);
+    await page.unroute('**/api/analyze');
+  }
+});
+
+test('an unreachable backend offers the startup command and retry', async t => {
+  const { page } = await open(t);
+  const backend = await new Promise(resolve => {
+    const listener = express().listen(0, '127.0.0.1', () => resolve(listener));
+  });
+  const origin = 'http://127.0.0.1:' + backend.address().port;
+  await new Promise(resolve => backend.close(resolve));
+  await page.evaluate(origin => {
+    const fetchRequest = window.fetch;
+    window.fetch = (input, options) => fetchRequest(input === '/api/analyze' ? origin + input : input, options);
+  }, origin);
+  await page.getByLabel('Repository URL').fill(defaultRepo);
+  await page.getByRole('button', { name: 'Analyze repository' }).click();
+  const alert = page.getByRole('alert');
+  await alert.getByText(/The analysis server cannot be reached. Run npm run start:server:production/).waitFor();
+  await alert.getByRole('button', { name: 'Retry analysis' }).waitFor();
+  await alert.getByText('Details', { exact: true }).click();
+  await alert.getByText('network_error', { exact: true }).waitFor();
+});
+
+test('a render failure preserves the workspace and can reload the graph', async t => {
+  const { page } = await open(t);
+  await page.route('**/assets/GraphCanvas-*.js', route => route.fulfill({
+    contentType: 'application/javascript',
+    body: 'export default function Graph() { if (!window.graphRecovered) throw new Error("Private renderer error"); return "Graph recovered"; }'
+  }));
+  await chooseFolder(page, cycles, true);
+  const alert = page.getByRole('alert').filter({ hasText: 'The graph could not render.' });
+  await alert.getByText('The graph could not render.').waitFor();
+  await page.getByRole('searchbox').waitFor();
+  assert.doesNotMatch(await alert.textContent(), /Private renderer error/);
+  await page.evaluate(() => { window.graphRecovered = true; });
+  await alert.getByRole('button', { name: 'Reload view' }).click();
+  await page.getByText('Graph recovered', { exact: true }).waitFor();
 });
 
 test('explicit expansion adds the next caller and callee level', async t => {

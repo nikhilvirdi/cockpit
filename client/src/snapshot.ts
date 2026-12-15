@@ -52,8 +52,10 @@ const pathName = (value: unknown): value is string => typeof value === 'string' 
   && value.split('/').every(part => part && part !== '.' && part !== '..');
 const folderName = (value: unknown): value is string => pathName(value) && !value.includes('/');
 
+export class SnapshotValidationError extends Error {}
+
 function invalid(detail: string): never {
-  throw new Error(`Invalid Cockpit snapshot. ${detail}`);
+  throw new SnapshotValidationError(`Invalid Cockpit snapshot. ${detail}`);
 }
 
 function checkJsonShape(value: unknown) {
@@ -170,7 +172,7 @@ function readView(value: unknown, graph: GraphData): SnapshotView | undefined {
 }
 
 function checkSize(bytes: number) {
-  if (bytes > MAX_SNAPSHOT_BYTES) throw new Error('Cockpit snapshots are limited to 32 MiB.');
+  if (bytes > MAX_SNAPSHOT_BYTES) throw new SnapshotValidationError('Cockpit snapshots are limited to 32 MiB.');
 }
 
 function readCredits(value: unknown): SnapshotCredits | undefined {
@@ -192,9 +194,9 @@ export function parseSnapshot(text: string): LoadedSnapshot {
     return invalid('The schema version is missing or malformed.');
   }
   if (value.schemaVersion.major !== schemaVersion.major) {
-    throw new Error(`Snapshot major version ${value.schemaVersion.major} is unsupported. This Cockpit reads major version ${schemaVersion.major}.`);
+    throw new SnapshotValidationError(`Snapshot major version ${value.schemaVersion.major} is unsupported. This Cockpit reads major version ${schemaVersion.major}.`);
   }
-  if (value.schemaVersion.minor > schemaVersion.minor) throw new Error('This snapshot requires a newer version of Cockpit.');
+  if (value.schemaVersion.minor > schemaVersion.minor) throw new SnapshotValidationError('This snapshot requires a newer version of Cockpit.');
   checkJsonShape(value);
   const { createdAt, cockpitVersion } = value;
   if (typeof cockpitVersion !== 'string' || !/^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.test(cockpitVersion)
@@ -218,7 +220,7 @@ export async function readSnapshotFile(file: Blob): Promise<LoadedSnapshot> {
 }
 
 export async function readSnapshotResponse(response: Response, gzip: boolean): Promise<LoadedSnapshot> {
-  if (!response.ok || !response.body) throw new Error('The example snapshot could not be downloaded.');
+  if (!response.ok || !response.body) throw new SnapshotValidationError('The example snapshot could not be downloaded.');
   checkSize(Number(response.headers.get('content-length')));
   let received = 0;
   const transfer = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({

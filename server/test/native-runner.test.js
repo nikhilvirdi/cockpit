@@ -176,6 +176,17 @@ test('analyzer failures, cancellations and timeouts terminate their container', 
     assert.equal(settings.NetworkMode, 'none');
     assert.equal(settings.ReadonlyRootfs, true);
     assert.equal(fixtureContainer(), undefined);
+
+    const killed = assert.rejects(run(), { code: 'analyzer_killed' });
+    const killDeadline = Date.now() + 6000;
+    container = undefined;
+    while (!container && Date.now() < killDeadline) {
+      container = fixtureContainer();
+      if (!container) await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.ok(container, 'The kill fixture reached a running container.');
+    execFileSync('docker', ['kill', container], { timeout: 5000 });
+    await killed;
   } finally {
     for (const [name, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[name];

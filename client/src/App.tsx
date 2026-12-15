@@ -8,7 +8,7 @@ import { analysisStream, type AnalysisStage } from '../../core/src/analysisProgr
 import { findDependencyPaths } from '../../core/src/dependencyPaths';
 import { findDependencyImpact, type ImpactDepth } from '../../core/src/dependencyImpact';
 import type { GraphData, InputMode, LanguageCoverage, Selection, View } from './types';
-import { analyze } from './graphData';
+import { analyze, AnalysisError, isCanceled } from './analysisApi';
 import { directoryTree, overviewProjection, OVERVIEW_EDGE_LIMIT, OVERVIEW_NODE_LIMIT, projectDirectories, rankOverview,
   repositoryScope, revealDirectoryFile, type DirectoryScope } from './directoryOverview';
 import { EDGE_LIMIT, edgeKey, indexGraphs, languageName, location, NODE_LIMIT, projectGraph } from './graphView';
@@ -18,11 +18,13 @@ import ExportPopover from './components/ExportPopover';
 import StartHere from './components/StartHere';
 import PathFinder, { type PathQuery } from './components/PathFinder';
 import ImpactView from './components/ImpactView';
+import CopyButton from './components/CopyButton';
+import ViewBoundary from './components/ViewBoundary';
 import { queryProjection } from './queryProjection';
 import { topFanIn } from './orientation';
 import { applyTheme, getStoredTheme, type Theme } from './theme';
 import { isTestPath } from './testFiles';
-import { readSnapshotFile, snapshotName, type LoadedSnapshot, type SnapshotMetadata } from './snapshot';
+import { readSnapshotFile, snapshotName, SnapshotValidationError, type LoadedSnapshot, type SnapshotMetadata } from './snapshot';
 import { loadExample, type Example } from './examples';
 import { demo } from './demo';
 import readme from '../../README.md?raw';
@@ -70,6 +72,15 @@ interface AnalysisRequest {
 
 const overview: Exploration = { selection: null, depth: 1 };
 
+function calculateQuery<T>(calculate: () => T, message: string): { value?: T; message?: string } {
+  try {
+    return { value: calculate() };
+  } catch (error) {
+    console.error('Cockpit graph query failed.', error);
+    return { message };
+  }
+}
+
 export default function App() {
   const cyRef = useRef<Core | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -85,7 +96,9 @@ export default function App() {
   const [stage, setStage] = useState<AnalysisStage>();
   const [snapshot, setSnapshot] = useState<SnapshotMetadata>();
   const [choosingFolder, setChoosingFolder] = useState(false);
-  const [interruption, setInterruption] = useState<{ message: string; request: AnalysisRequest; canceled?: boolean }>();
+  const [interruption, setInterruption] = useState<{ message: string; request: AnalysisRequest; error?: AnalysisError; canceled?: boolean }>();
+  const [unexpectedFailure, setUnexpectedFailure] = useState(false);
+  const [failedLayout, setFailedLayout] = useState<string>();
   const [view, setView] = useState<View>('overview');
   const [graphVersion, setGraphVersion] = useState(0);
   const [directoryScope, setDirectoryScope] = useState(repositoryScope);
@@ -108,6 +121,16 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => () => { activeRequest.current?.controller.abort(); }, []);
+  useEffect(() => {
+    function report(event: PromiseRejectionEvent) {
+      if (isCanceled(event.reason)) return;
+      event.preventDefault();
+      console.error('Cockpit background operation failed.', event.reason);
+      setUnexpectedFailure(true);
+    }
+    window.addEventListener('unhandledrejection', report);
+    return () => window.removeEventListener('unhandledrejection', report);
+  }, []);
 
   const indexed = useMemo(() => indexGraphs(graph ?? emptyGraph), [graph]);
   const fanIn = useMemo(() => topFanIn(indexed.files), [indexed.files]);
@@ -116,15 +139,21 @@ export default function App() {
   const setState = view === 'functions' ? setFunctionState : setFileState;
   const queryOpen = !!(pathQuery || impactQuery);
   const inspection = queryOpen ? queryInspection : state.selection;
-  const paths = useMemo(() => pathQuery?.start && pathQuery.end
+  const pathResult = useMemo(() => calculateQuery(() => pathQuery?.start && pathQuery.end
     ? findDependencyPaths(index, pathQuery.start, pathQuery.end, pathQuery.heuristic) : undefined,
+  'The path could not be calculated. Choose different endpoints or close the query.'),
   [index, pathQuery?.start, pathQuery?.end, pathQuery?.heuristic]);
+  const paths = pathResult.value;
   const shownPath = paths?.[pathQuery?.active ?? 0];
-  const impact = useMemo(() => impactQuery && findDependencyImpact(index, impactQuery.target, impactQuery.depth), [index, impactQuery]);
-  const focusedQuery = useMemo(() => {
+  const impactResult = useMemo(() => calculateQuery(() => impactQuery && findDependencyImpact(index, impactQuery.target, impactQuery.depth),
+    'Impact could not be calculated. Close the query and choose another target.'), [index, impactQuery]);
+  const impact = impactResult.value;
+  const projection = useMemo(() => calculateQuery(() => {
     if (shownPath) return queryProjection(index, shownPath.nodes, shownPath.hops, view === 'overview', true);
     if (impact && impactQuery) return queryProjection(index, [impactQuery.target, ...impact.dependents], impact.edges, view === 'overview');
-  }, [index, shownPath, impact, impactQuery, view]);
+  }, 'The selected relationships could not be displayed.'), [index, shownPath, impact, impactQuery, view]);
+  const focusedQuery = projection.value;
+  const queryError = pathResult.message ?? impactResult.message ?? projection.message;
   const currentCycle = cycle ? graph?.analysis.cycles[Number(cycle)] : undefined;
   const directories = useMemo(() => directoryTree(indexed.files, hideTests, currentCycle && new Set(currentCycle)),
     [indexed.files, hideTests, currentCycle]);
@@ -471,11 +500,11 @@ export default function App() {
       setCycle('');
       if (imported) restoreSnapshotView(imported);
     } catch (failure) {
-      if (activeRequest.current?.id !== id) return;
-      const message = failure instanceof Error ? failure.message
-        : request.mode === 'snapshot' ? 'The snapshot could not be loaded.'
-          : request.mode === 'github' ? 'The repository could not be analyzed.' : 'The folder could not be analyzed.';
-      setInterruption({ request, message });
+      if (activeRequest.current?.id !== id || isCanceled(failure, controller.signal)) return;
+      const error = failure instanceof AnalysisError ? failure : new AnalysisError('local_error', undefined,
+        failure instanceof SnapshotValidationError ? failure.message
+          : request.mode === 'snapshot' ? 'The snapshot could not be loaded.' : 'The analysis could not be completed.');
+      setInterruption({ request, message: error.message, error });
     } finally {
       if (activeRequest.current?.id === id) {
         activeRequest.current = undefined;
@@ -523,20 +552,21 @@ export default function App() {
     const label = segments[segments.length - 1]?.replace(/\.git$/, '') || 'repository';
     return runAnalysis({ mode: 'github', label, run: (signal, onStage) => analyze(fetch('/api/analyze', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: analysisStream }, body: JSON.stringify({ repoUrl: url }), signal,
-    }), onStage) });
+    }), onStage, signal) });
   }
 
   async function upload(folder: ScannedFolder, name: string, signal: AbortSignal, onStage: (stage: AnalysisStage) => void): Promise<GraphData> {
     signal.throwIfAborted();
     if (!folder.files.length) {
       const examples = folder.exclusions.flatMap(group => group.examples).slice(0, 5);
-      throw new Error('No supported source or configuration files were found.' + (examples.length ? ` Skipped ${examples.join(', ')}.` : ''));
+      throw new AnalysisError('local_error', undefined,
+        'No supported source or configuration files were found.' + (examples.length ? ` Skipped ${examples.join(', ')}.` : ''));
     }
     const { createZipBundle } = await import('./zipBundle');
     const form = new FormData();
     form.append('bundle', await createZipBundle(folder.files, signal), name + '.zip');
     signal.throwIfAborted();
-    const graph = await analyze(fetch('/api/analyze-upload', { method: 'POST', headers: { Accept: analysisStream }, body: form, signal }), onStage);
+    const graph = await analyze(fetch('/api/analyze-upload', { method: 'POST', headers: { Accept: analysisStream }, body: form, signal }), onStage, signal);
     const exclusions = exclusionReport();
     exclusions.merge(folder.exclusions);
     exclusions.merge(graph.exclusions ?? []);
@@ -564,7 +594,7 @@ export default function App() {
     await runAnalysis({ mode: 'folder', label: folder.name, run: async (signal, onStage) => {
       const files = await walkDirectoryHandle(folder, signal).catch(() => {
         signal.throwIfAborted();
-        throw new Error('The selected folder could not be read.');
+        throw new AnalysisError('local_error', undefined, 'The selected folder could not be read.');
       });
       return upload(files, folder.name, signal, onStage);
     } });
@@ -613,6 +643,10 @@ export default function App() {
   const unresolvedAtEndpoints = paths?.length === 0 ? [...new Set([pathQuery?.start, pathQuery?.end])].reduce((count, id) =>
     count + (id ? (view === 'functions' ? indexed.unresolvedByCaller.get(id) : indexed.dependencyIssuesByFile.get(id))?.length ?? 0 : 0), 0) : 0;
   const canvasAvailable = focusedQuery ? !focusedQuery.limited : !directoryProjection?.limited;
+  const layoutKey = graphVersion + ':' + view + (focusedQuery ? impactQuery ? ':impact' : ':path' : hideTests ? ':notests' : '');
+  const useRankedList = failedLayout === layoutKey;
+  const selectRankedNode = (node: ReturnType<typeof rankOverview>[number]['node']) => node.folder
+    ? changeScope({ folder: node.id, expanded: new Set([node.id]) }) : focus(node.id);
 
   return (
     <div className="app-container">
@@ -625,12 +659,24 @@ export default function App() {
         aria-label="Select a Cockpit snapshot" onChange={importChanged} />
       {interruption && <div className={'error-notice' + (interruption.canceled ? ' canceled' : '')} role={interruption.canceled ? 'status' : 'alert'}>
         <span>{interruption.message}</span>
+        {interruption.error && <details className="analysis-error-details">
+          <summary>Details</summary>
+          <span>Error code <code>{interruption.error.code}</code></span>
+          {interruption.error.requestId && <span>Request ID <code>{interruption.error.requestId}</code></span>}
+          <CopyButton label="Copy error details" text={[
+            'Error code ' + interruption.error.code, interruption.error.requestId && 'Request ID ' + interruption.error.requestId
+          ].filter(Boolean).join('\n')} />
+        </details>}
         <div className="analysis-notice-actions">
           <button type="button" className="quiet-button" disabled={choosingFolder} onClick={() => void runAnalysis(interruption.request)}>
             {interruption.request.mode === 'snapshot' ? 'Retry snapshot' : 'Retry analysis'}
           </button>
           <button type="button" className="quiet-button" onClick={() => setInterruption(undefined)} aria-label="Dismiss analysis message">×</button>
         </div>
+      </div>}
+      {unexpectedFailure && <div className="error-notice canceled" role="status">
+        <span>A background operation failed. You can continue using Cockpit.</span>
+        <button type="button" className="quiet-button" onClick={() => setUnexpectedFailure(false)}>Dismiss notice</button>
       </div>}
       <div className="workspace-container">
         <Sidebar
@@ -719,6 +765,12 @@ export default function App() {
               : 'This path exceeds the canvas limits. Inspect the full list of hops in the path finder.'}
           </p>}
           {!!graph?.languageCoverage?.length && <LanguageCoveragePanel rows={graph.languageCoverage} />}
+          {!!graph?.fileDiagnostics?.length && <details className="coverage-panel">
+            <summary>File diagnostics</summary>
+            <ul>{graph.fileDiagnostics.map(item => <li key={item.file + ':' + item.stage}>
+              <code>{item.file}</code> ({item.stage}). {item.message}
+            </li>)}</ul>
+          </details>}
           {graph && view === 'functions' && (partial || unavailable) && <div className="coverage">
             <details>
               <summary>{unavailable ? 'Function analysis unavailable' : 'Partial function analysis'}</summary>
@@ -742,9 +794,14 @@ export default function App() {
           <div className="canvas-frame">
             {loading && <AnalysisLoading message={stage ? stageMessage[stage] : analysisMessage[loading]} hasGraph={!!graph} onCancel={cancelAnalysis} />}
             {!focusedQuery && directoryProjection?.limited && <OverviewList key={graphVersion + ':' + scopeLabel}
-              projection={directoryProjection} onSelect={node => node.folder
-                ? changeScope({ folder: node.id, expanded: new Set([node.id]) }) : focus(node.id)} />}
-            {graph && canvasAvailable && <Suspense fallback={<div className="layout-status" role="status">Loading graph…</div>}>
+              projection={directoryProjection} onSelect={selectRankedNode} />}
+            {graph && canvasAvailable && useRankedList && <div className="ranked-layout-fallback">
+              <p role="status">Graph layout is unavailable. Showing ranked results.</p>
+              <button type="button" className="quiet-button" onClick={() => setFailedLayout(undefined)}>Reload view</button>
+              <OverviewList projection={filteredVisible} onSelect={selectRankedNode} />
+            </div>}
+            {graph && canvasAvailable && !useRankedList && <ViewBoundary key={graphVersion} message="The graph could not render.">
+              <Suspense fallback={<div className="layout-status" role="status">Loading graph…</div>}>
               <GraphCanvas
                 cyRef={cyRef}
                 nodes={filteredVisible.nodes}
@@ -755,9 +812,11 @@ export default function App() {
                 onSelect={select}
                 directories={view === 'overview'}
                 layoutAnchor={view === 'overview' && !focusedQuery ? folderAnchor : undefined}
-                viewKey={graphVersion + ':' + view + (focusedQuery ? impactQuery ? ':impact' : ':path' : hideTests ? ':notests' : '')}
+                viewKey={layoutKey}
+                onLayoutFailure={() => setFailedLayout(layoutKey)}
               />
-            </Suspense>}
+              </Suspense>
+            </ViewBoundary>}
             {graph && (view === 'functions' || filteredVisible.canExpand) && (
               <div className="view-actions">
                 {view === 'functions' && <button type="button" className="quiet-button" onClick={() => switchView('files')}>Back to files</button>}
@@ -768,7 +827,10 @@ export default function App() {
             {graph && canvasAvailable && !filteredVisible.nodes.length && <div className="graph-empty" role="status">{noGraph}</div>}
           </div>
         </main>
-        {pathQuery && !queryInspection ? <PathFinder query={pathQuery} index={index} paths={paths}
+        <ViewBoundary key={graphVersion} message="The inspector could not render.">
+        {queryError ? <aside className="error-notice" role="alert">
+          <span>{queryError}</span><button type="button" className="quiet-button" onClick={closeQuery}>Close query</button>
+        </aside> : pathQuery && !queryInspection ? <PathFinder query={pathQuery} index={index} paths={paths}
           unresolved={unresolvedAtEndpoints} functions={view === 'functions'} onClose={closeQuery}
           onPick={picking => { setPathQuery({ ...pathQuery, picking }); setQuery(''); focusSearch(); }}
           onHeuristic={heuristic => setPathQuery({ ...pathQuery, heuristic, active: 0 })}
@@ -787,6 +849,7 @@ export default function App() {
           onFocus={focus} onEdge={setInspection} onFunctions={exploreFunctions} onFile={openFile} onImpact={openImpact}
           callsForEdge={callsForEdge} functions={indexed.functions}
           moduleCalls={view !== 'functions' && selectedNode ? indexed.moduleCallsByFile.get(selectedNode.id) ?? [] : []} />}
+        </ViewBoundary>
       </div>
       {isExportOpen && graph && (
         <ExportPopover
@@ -813,7 +876,7 @@ export default function App() {
   }
 }
 
-function OverviewList({ projection, onSelect }: { projection: ReturnType<typeof overviewProjection>;
+function OverviewList({ projection, onSelect }: { projection: Parameters<typeof rankOverview>[0];
   onSelect: (node: ReturnType<typeof rankOverview>[number]['node']) => void }) {
   const [limit, setLimit] = useState(30);
   const ranked = useMemo(() => rankOverview(projection), [projection]);

@@ -8,6 +8,8 @@ import { resolveImportTarget, resolveWorkspaceAlias } from './resolver';
 import { isCommonJsRequire } from './commonJs';
 import { sourceRange } from './sourceRange';
 import { externalPackages } from './externalPackages';
+import { fileFailure } from './fileDiagnostics';
+import type { FileDiagnostic } from './types';
 
 const graphProjects = new WeakMap<DependencyGraph, {
   project: Project;
@@ -15,6 +17,7 @@ const graphProjects = new WeakMap<DependencyGraph, {
   diagnostics: Set<ts.Diagnostic>;
   fileConfigs: Map<string, TsConfigInfo>;
   usedFallback: Set<string>;
+  fileDiagnostics: FileDiagnostic[];
   excludedFiles?: string[];
 }>();
 
@@ -28,10 +31,15 @@ export function createAnalysisProject(rootDir: string, files: string[], explicit
   const diagnostics = new Set(rootConfig.diagnostics);
   const fileConfigs = new Map<string, TsConfigInfo>();
   const usedFallback = new Set<string>();
+  const fileDiagnostics: FileDiagnostic[] = [];
   for (const file of projectFilesSet) {
-    const config = configuredFiles?.get(file) ?? (explicitConfig ? rootConfig : loadTsConfigForFile(file, rootDir));
-    fileConfigs.set(file, config);
-    for (const diagnostic of config.diagnostics ?? []) diagnostics.add(diagnostic);
+    try {
+      const config = configuredFiles?.get(file) ?? (explicitConfig ? rootConfig : loadTsConfigForFile(file, rootDir));
+      fileConfigs.set(file, config);
+      for (const diagnostic of config.diagnostics ?? []) diagnostics.add(diagnostic);
+    } catch {
+      fileFailure(fileDiagnostics, toPosixPath(path.relative(rootDir, file)), 'load', 'The file configuration could not be loaded.');
+    }
   }
 
   const project = new Project({
@@ -72,8 +80,15 @@ export function createAnalysisProject(rootDir: string, files: string[], explicit
     })
   });
 
-  for (const file of projectFilesSet) project.addSourceFileAtPathIfExists(file);
-  return { project, rootDir, diagnostics, projectFilesSet, fileConfigs, usedFallback };
+  for (const file of projectFilesSet) {
+    try {
+      if (project.addSourceFileAtPathIfExists(file)) continue;
+    } catch {
+      // A source that cannot be loaded still appears in the coverage report.
+    }
+    fileFailure(fileDiagnostics, toPosixPath(path.relative(rootDir, file)), 'load', 'The source file could not be loaded.');
+  }
+  return { project, rootDir, diagnostics, projectFilesSet, fileConfigs, usedFallback, fileDiagnostics };
 }
 
 /**
@@ -137,9 +152,7 @@ export function buildDependencyGraph(targetPath: string, options?: GraphEngineOp
     }
   }
 
-  for (const sourceFile of project.getSourceFiles()) {
-    const fromFilePath = path.resolve(sourceFile.getFilePath());
-    const fromRelative = toPosixPath(path.relative(rootDir, fromFilePath));
+  function collectDependencies(sourceFile: ReturnType<Project['getSourceFiles']>[number], fromFilePath: string, fromRelative: string) {
     const config = fileConfigs.get(fromFilePath);
     const configFile = config?.configPath && toPosixPath(path.relative(rootDir, config.configPath));
     const configurations = configFile && !configFile.startsWith('../') && !path.isAbsolute(configFile) ? [configFile] : undefined;
@@ -238,6 +251,16 @@ export function buildDependencyGraph(targetPath: string, options?: GraphEngineOp
     }
   }
 
+  for (const sourceFile of project.getSourceFiles()) {
+    const fromFilePath = path.resolve(sourceFile.getFilePath());
+    const fromRelative = toPosixPath(path.relative(rootDir, fromFilePath));
+    try {
+      collectDependencies(sourceFile, fromFilePath, fromRelative);
+    } catch {
+      fileFailure(context.fileDiagnostics, fromRelative, 'dependencies', 'Some dependencies in this file could not be analyzed.');
+    }
+  }
+
   // Sort edges deterministically by from, then by to
   const edges = [...edgesByPair.values()];
   edges.sort((a, b) => {
@@ -249,6 +272,7 @@ export function buildDependencyGraph(targetPath: string, options?: GraphEngineOp
   const graph: DependencyGraph = {
     nodes,
     edges,
+    ...(context.fileDiagnostics.length && { fileDiagnostics: context.fileDiagnostics }),
     ...(externalImports.length && { externalImports }),
     ...(dependencyIssues.length && { dependencyIssues: dependencyIssues.sort((a, b) =>
       a.at.file.localeCompare(b.at.file) || a.at.startLine - b.at.startLine || a.at.startColumn - b.at.startColumn) })

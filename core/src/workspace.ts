@@ -51,6 +51,7 @@ function merge(base: AnalyzedGraph, results: NativeGraph[], failedJs: LanguageCo
   functions.coverage = !functionCoverage.length ? 'unavailable'
     : functionCoverage.every(graph => graph.coverage === 'complete') && !coverage.some(item => item.status === 'failed') ? 'complete' : 'partial';
   return { nodes, edges, symbolUsage: base.symbolUsage, analysis: { cycles: detectCycles(nodes, edges) },
+    ...(base.fileDiagnostics && { fileDiagnostics: base.fileDiagnostics }),
     ...(externalImports.length && { externalImports: externalImports.sort((a, b) =>
       a.at.file.localeCompare(b.at.file) || a.at.startLine - b.at.startLine || a.at.startColumn - b.at.startColumn
       || a.packageName.localeCompare(b.packageName)) }),
@@ -63,6 +64,7 @@ export async function analyzeWorkspace(root: string, options: {
   analyzeNative?: NativeProvider; signal?: AbortSignal; initialExclusions?: AnalysisExclusion[];
   analyzeJavaScript?: (root: string, signal?: AbortSignal) => Promise<AnalyzedGraph>;
   onStage?: (stage: AnalysisStage) => void;
+  onAnalyzerFailure?: (error: unknown) => void;
 } = {}): Promise<AnalyzedGraph> {
   const workspace = path.resolve(root);
   options.signal?.throwIfAborted();
@@ -101,11 +103,12 @@ export async function analyzeWorkspace(root: string, options: {
     } catch (error) {
       options.signal?.throwIfAborted();
       if (!groups.size) throw error;
+      options.onAnalyzerFailure?.(error);
       base.nodes = scriptNodes;
       for (const language of ['javascript', 'typescript'] as const) {
         const discovered = scriptNodes.filter(node => node.language === language).map(node => node.id);
-        if (discovered.length) failedJs.push(languageCoverage(language, 'ts-morph', discovered, new Set(), new Map(),
-          ['The TypeScript compiler could not analyze this workspace.'], true));
+        if (discovered.length) failedJs.push({ ...languageCoverage(language, 'ts-morph', discovered, new Set(), new Map(),
+          ['The TypeScript compiler could not analyze this workspace.'], true), failureCode: 'analyzer_failed' });
       }
     }
   }
@@ -119,10 +122,9 @@ export async function analyzeWorkspace(root: string, options: {
       output = await options.analyzeNative?.(workspace, language, options.signal);
     } catch (error) {
       if (options.signal?.aborted) throw error;
-      const message = error instanceof NativeAnalysisError ||
-        (error instanceof Error && !('code' in error) && !error.message.includes(workspace))
-        ? error.message : 'The isolated analyzer could not run.';
-      return emptyNative(files, language, message, error instanceof NativeAnalysisError ? error.code : undefined);
+      options.onAnalyzerFailure?.(error);
+      const message = error instanceof NativeAnalysisError ? error.message : 'The isolated analyzer could not run.';
+      return emptyNative(files, language, message, error instanceof NativeAnalysisError ? error.code : 'analyzer_failed');
     }
     if (!output) {
       return emptyNative(files, language,
@@ -131,6 +133,7 @@ export async function analyzeWorkspace(root: string, options: {
     try {
       return normalizeNative(workspace, language, files, output);
     } catch (error) {
+      options.onAnalyzerFailure?.(error);
       return emptyNative(files, language, error instanceof NativeAnalysisError ? error.message
         : 'The isolated analyzer returned an invalid result.', error instanceof NativeAnalysisError ? error.code : 'analyzer_output_invalid');
     }

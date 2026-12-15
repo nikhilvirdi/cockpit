@@ -1,5 +1,5 @@
 import { languageName } from './graphView';
-import { readSnapshotResponse } from './snapshot';
+import { readSnapshotResponse, SnapshotValidationError } from './snapshot';
 import type { Language } from './types';
 
 export interface Example {
@@ -40,13 +40,13 @@ export async function loadExample(example: Example, signal: AbortSignal) {
   try { snapshot = await readSnapshotResponse(response, example.gzip); }
   catch (error) {
     signal.throwIfAborted();
-    if (error instanceof TypeError) throw new Error('The example snapshot could not be decoded.');
+    if (error instanceof TypeError) throw new SnapshotValidationError('The example snapshot could not be decoded.');
     throw error;
   }
   if (snapshot.source.kind !== 'github' || snapshot.source.commit !== example.commit
     || snapshot.graph.nodes.filter(node => node.kind !== 'package').length !== example.fileCount
     || snapshot.credits?.license !== example.license || snapshot.credits?.attribution !== example.attribution) {
-    throw new Error('The example snapshot does not match the example index.');
+    throw new SnapshotValidationError('The example snapshot does not match the example index.');
   }
   return snapshot;
 }

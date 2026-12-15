@@ -34,9 +34,9 @@ async function checkDocker(command = dockerCommand) {
     os = await command(['version', '--format', '{{.Server.Os}}']);
   } catch (error) {
     if (error.code === 'ENOENT') throw new NativeRuntimeError('docker_executable_missing',
-      'The Docker executable is unavailable. Install Docker and make sure docker is on PATH.');
+      'The Docker executable is unavailable. Install Docker and make sure docker is on PATH.', { cause: error });
     throw new NativeRuntimeError('docker_daemon_unavailable',
-      'The Docker daemon is unavailable or inaccessible. Start Docker and check access to the active Docker context.');
+      'The Docker daemon is unavailable or inaccessible. Start Docker and check access to the active Docker context.', { cause: error });
   }
   if (os.trim() !== 'linux') throw new NativeRuntimeError('docker_platform_unsupported',
     'Cockpit requires a Linux Docker engine. Switch Docker Desktop to Linux containers.');
@@ -50,7 +50,7 @@ async function inspectImage(reference, command = dockerCommand) {
     if (/no such (?:image|object)|image .* not found/i.test(error.stderr ?? '')) return undefined;
     // Distinguish a daemon that disappeared after the preceding check from an inspection error.
     await checkDocker(command);
-    throw new NativeRuntimeError('image_inspection_failed', 'Docker could not inspect the analyzer image. Check the local image store.');
+    throw new NativeRuntimeError('image_inspection_failed', 'Docker could not inspect the analyzer image. Check the local image store.', { cause: error });
   }
   try {
     const data = JSON.parse(output);
@@ -82,8 +82,9 @@ function createNativeReadiness(check) {
       return { status: 'ready', image };
     }, error => {
       entry.expires = Date.now() + 5000;
-      return error instanceof NativeRuntimeError ? { status: 'unavailable', code: error.code, message: error.message }
+      const result = error instanceof NativeRuntimeError ? { status: 'unavailable', code: error.code, message: error.message }
         : { status: 'unavailable', code: 'readiness_failed', message: 'The native analyzer readiness check failed.' };
+      return Object.defineProperty(result, 'cause', { value: error });
     });
     return entry.promise;
   };

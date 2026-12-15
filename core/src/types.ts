@@ -36,9 +36,16 @@ export interface GraphEdge extends EdgeProvenance {
 
 export interface DependencyGraph {
   nodes: GraphNode[];
+  fileDiagnostics?: FileDiagnostic[];
   edges: GraphEdge[];
   dependencyIssues?: DependencyIssue[];
   externalImports?: ExternalImport[];
+}
+
+export interface FileDiagnostic {
+  file: string;
+  stage: 'load' | 'dependencies' | 'semantic' | 'references';
+  message: string;
 }
 
 export interface ExternalImport {

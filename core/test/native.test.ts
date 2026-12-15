@@ -79,8 +79,13 @@ export async function testNative() {
       assert.deepEqual(partial.languageCoverage![0].structural, { status: 'complete', filesDone: 2, filesEligible: 2 });
       assert.deepEqual(partial.languageCoverage![0].semantic, { status: 'partial', filesDone: 1, filesEligible: 2, stopReason: interruption });
     }
-    const corrupt = await analyzeWorkspace(root, { analyzeNative: async () => checkpoint });
-    assert.equal(corrupt.languageCoverage![0].status, 'failed');
+    const corrupt = await analyzeWorkspace(root, { analyzeNative: async () => ({
+      ...checkpoint,
+      bytes: Buffer.from(JSON.stringify(header) + '\n{invalid}\n' + JSON.stringify(frames[1]) + '\n{"unflushed"')
+    }) });
+    assert.equal(corrupt.languageCoverage![0].status, 'partial');
+    assert.equal(corrupt.languageCoverage![0].semantic?.filesDone, 1);
+    assert.match(corrupt.languageCoverage![0].diagnostics.join(' '), /Ignored 2 malformed or incomplete analyzer records/);
     fs.unlinkSync(path.join(root, 'lib.py'));
 
     const empty = JSON.parse(output.bytes.toString());

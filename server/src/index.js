@@ -1,77 +1,63 @@
 const express = require('express');
 const cors = require('cors');
-const os = require('os');
 const http = require('node:http');
 const { once } = require('node:events');
-const fs = require('node:fs/promises');
-const path = require('path');
+const { isIP } = require('node:net');
 const { createGzip } = require('node:zlib');
 const { Readable, pipeline } = require('node:stream');
+const { pipeline: pipelineAsync } = require('node:stream/promises');
 const multer = require('multer');
 const { analysisStream, analyzeWorkspace, compactGraphJson, exclusionReport } = require('@cockpit/core');
-const { nativeProvider, removeExpiredAnalyzers } = require('./native-runner');
+const { nativeProvider, removeExpiredAnalyzers, removeOwnedAnalyzers, validateAnalyzerConfig } = require('./native-runner');
 const { analyzeJavaScript } = require('./javascript-analysis');
 const { checkNativeReadiness } = require('./native-health');
-const { createNativeReadiness } = require('./docker-runtime');
+const { createNativeReadiness, validateImage } = require('./docker-runtime');
 const { cloneRepository } = require('./repository');
 const { extractZip } = require('./archive');
-const { IngestionError, ingestionLimits, positiveLimit } = require('./ingestion');
+const { ingestionLimits, positiveLimit } = require('./ingestion');
 const { retainSourceExcerpts } = require('./source-excerpts');
+const { CockpitError, requestIdentity, handleError, asyncRoute, analyzerError } = require('./errors');
+const { createWorkspace, removeWorkspace, reapWorkspaces } = require('./workspaces');
 
 const app = express();
 const shutdownController = new AbortController();
 const nativeReadiness = createNativeReadiness(reference => checkNativeReadiness(reference, undefined, undefined, shutdownController.signal));
-const analyses = new Set();
+const analyses = new Map();
 
 app.disable('x-powered-by');
+app.use('/api', requestIdentity);
 app.use((_req, res, next) => {
   res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' });
   next();
 });
 const allowedOrigin = process.env.CORS_ORIGIN;
 if (allowedOrigin) {
-  const origin = new URL(allowedOrigin);
-  if (!['http:', 'https:'].includes(origin.protocol) || origin.origin !== allowedOrigin) {
+  const origin = URL.canParse(allowedOrigin) && new URL(allowedOrigin);
+  if (!origin || !['http:', 'https:'].includes(origin.protocol) || origin.origin !== allowedOrigin) {
     throw new Error('CORS_ORIGIN must be a single HTTP or HTTPS origin.');
   }
   app.use((_req, res, next) => {
     res.vary('Origin');
     next();
   });
-  app.use(cors({ origin: (requestOrigin, done) => done(null, requestOrigin === allowedOrigin) }));
+  app.use(cors({ origin: (origin, done) => done(null, origin === allowedOrigin),
+    exposedHeaders: ['X-Request-Id', 'Retry-After'] }));
 }
 
 const limits = ingestionLimits();
 const jsonBody = express.json({ limit: '100kb', inflate: false });
-
-// GitHub URL validation regex
-// Accepts: https://github.com/owner/repo or https://github.com/owner/repo.git
-const GITHUB_REPO_REGEX = /^https:\/\/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+?)(\.git)?\/?$/;
+const githubRepository = /^https:\/\/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+?)(\.git)?\/?$/;
 
 function validateGitHubUrl(rawUrl) {
-  if (!rawUrl || typeof rawUrl !== 'string') {
-    return { valid: false, error: 'repoUrl is required and must be a string' };
+  const match = typeof rawUrl === 'string' && githubRepository.exec(rawUrl.trim());
+  if (!match || /^[.-]/.test(match[1]) || /^[.-]/.test(match[2])) throw new CockpitError('invalid_repository_url');
+  return `https://github.com/${match[1]}/${match[2]}.git`;
+}
+
+function reportTransport(res, error) {
+  if (error && error.code !== 'ERR_STREAM_PREMATURE_CLOSE') {
+    console.error(`Cockpit response ${res.locals.requestId} could not be sent.`, error);
   }
-
-  const trimmed = rawUrl.trim();
-  const match = trimmed.match(GITHUB_REPO_REGEX);
-
-  if (!match) {
-    return {
-      valid: false,
-      error: 'Invalid GitHub URL. Must be in the format: https://github.com/owner/repo'
-    };
-  }
-
-  const owner = match[1];
-  const repo = match[2];
-
-  // Prevent dotfiles or option-like names
-  if (owner.startsWith('-') || owner.startsWith('.') || repo.startsWith('-') || repo.startsWith('.')) {
-    return { valid: false, error: 'Invalid repository or owner name in GitHub URL' };
-  }
-
-  return { valid: true, cleanUrl: `https://github.com/${owner}/${repo}.git` };
 }
 
 function analysisJson(req, res, graph) {
@@ -79,7 +65,7 @@ function analysisJson(req, res, graph) {
   res.type('json').vary('Accept').vary('Accept-Encoding');
   if (json.length < 1024 || !req.acceptsEncodings('gzip')) return res.send(json);
   res.set('Content-Encoding', 'gzip');
-  pipeline(Readable.from([json]), createGzip({ level: 4 }), res, () => {});
+  pipeline(Readable.from([json]), createGzip({ level: 4 }), res, error => reportTransport(res, error));
 }
 
 function analysisEvents(req, res) {
@@ -89,7 +75,7 @@ function analysisEvents(req, res) {
   const gzip = req.acceptsEncodings('gzip') && createGzip({ level: 4 });
   if (gzip) {
     res.set('Content-Encoding', 'gzip');
-    pipeline(gzip, res, () => {});
+    pipeline(gzip, res, error => reportTransport(res, error));
   }
   res.flushHeaders();
   const stream = gzip || res;
@@ -99,113 +85,125 @@ function analysisEvents(req, res) {
       stream.write(JSON.stringify({ stage }) + '\n');
       if (gzip) gzip.flush();
     },
-    end(json) { stream.end(json + '\n'); },
+    end(json) { stream.end(json + '\n'); }
   };
 }
 
-async function removeWorkspace(directory) {
-  if (!directory) return;
-  try {
-    await fs.rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-  } catch (error) {
-    console.error('Failed to clean up an analysis workspace.', error.code ?? error.name);
-  }
-}
-
-// Bound acquisition and analysis together, including cleanup after client cancellation.
-function ingest(prefix, acquire) {
-  return async (req, res) => {
-    if (analyses.size >= 2 || shutdownController.signal.aborted) {
-      return res.set('Retry-After', '5').status(503).json({ error: 'Analysis capacity is busy. Retry after another analysis finishes.' });
-    }
+function ingest(kind, acquire) {
+  return asyncRoute(async (req, res) => {
+    if (analyses.size >= 2 || shutdownController.signal.aborted) throw new CockpitError('server_busy');
+    const timeoutMs = positiveLimit('ANALYSIS_TIMEOUT_MS', 300_000, 2 ** 31 - 1);
     const controller = new AbortController();
     const cancel = () => controller.abort();
-    const timeout = new IngestionError(504, 'Analysis exceeded the time limit.');
-    analyses.add(controller);
+    const timeout = new CockpitError('analyzer_timeout');
+    let complete;
+    analyses.set(controller, new Promise(resolve => { complete = resolve; }));
     res.once('close', cancel);
-    let deadline, events, target, analysisDir, graph, failure;
+    let target, analysisDir, creatingAnalysisDir, graph, events, analyzerCause;
+    const deadline = setTimeout(() => controller.abort(timeout), timeoutMs);
     try {
-      deadline = setTimeout(() => controller.abort(timeout), positiveLimit('ANALYSIS_TIMEOUT_MS', 300_000, 2 ** 31 - 1));
-      events = analysisEvents(req, res);
-      events?.stage('acquire');
-      const workspace = async () => (target = await fs.mkdtemp(path.join(os.tmpdir(), prefix)));
+      const workspace = async () => (target = await createWorkspace(kind));
       const exclusions = exclusionReport();
       const source = await acquire(req, res, controller.signal, workspace, exclusions.add);
       controller.signal.throwIfAborted();
+      events = analysisEvents(req, res);
+      res.locals.analysisEvents = events;
       let runNative;
       graph = await analyzeWorkspace(target, {
         analyzeJavaScript, signal: controller.signal, initialExclusions: exclusions.groups(), onStage: events?.stage,
         analyzeNative: async (...args) => {
           if (!runNative) {
-            analysisDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-native-'));
-            runNative = nativeProvider(analysisDir);
+            creatingAnalysisDir ??= createWorkspace('native');
+            analysisDir = await creatingAnalysisDir;
+            runNative ??= nativeProvider(analysisDir);
           }
           return runNative(...args);
         },
+        onAnalyzerFailure(error) {
+          analyzerCause ??= error;
+          console.error(`Cockpit request ${res.locals.requestId} analyzer failure.`, error);
+        }
       });
+      const coverage = graph.languageCoverage ?? [];
+      if (coverage.length && coverage.every(item => item.status === 'failed' && item.failureCode)) {
+        throw analyzerError(coverage[0].failureCode, analyzerCause);
+      }
       graph.source = source;
       graph.sourceExcerpts = await retainSourceExcerpts(target, graph, controller.signal);
     } catch (error) {
       if (res.destroyed) return;
       if (controller.signal.aborted) {
         if (controller.signal.reason !== timeout) return;
-        failure = timeout;
-      } else if (error instanceof IngestionError) failure = error;
-      else if (error.name === 'TimeoutError') failure = new IngestionError(408, 'Clone timed out. The repository took too long to download.');
-      else {
-        console.error('Analysis pipeline failed.', error.code ?? error.name);
-        failure = new IngestionError(500, 'Analysis pipeline failed on the provided codebase.');
+        throw timeout;
       }
+      throw error;
     } finally {
       clearTimeout(deadline);
-      await removeWorkspace(target);
-      await removeWorkspace(analysisDir);
+      const cleanup = await Promise.allSettled([removeWorkspace(target), removeWorkspace(analysisDir)]);
+      for (const result of cleanup) if (result.status === 'rejected') {
+        console.error(`Cockpit request ${res.locals.requestId} workspace cleanup failed.`, result.reason);
+      }
       res.off('close', cancel);
       analyses.delete(controller);
+      complete();
     }
     if (res.destroyed || shutdownController.signal.aborted) return;
     if (events) {
-      if (failure) return events.end(JSON.stringify({ error: failure.message, status: failure.status }));
       const json = JSON.stringify(graph);
       const result = json.length > 1024 * 1024 ? compactGraphJson(graph) : json;
       events.stage('transfer');
       return events.end('{"result":' + result + '}');
     }
-    return failure ? res.status(failure.status).json({ error: failure.message }) : analysisJson(req, res, graph);
-  };
+    return analysisJson(req, res, graph);
+  });
 }
 
-// Health check endpoint
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', message: 'Cockpit server is running' });
 });
 
-app.get('/api/health/native', async (_req, res) => {
+app.get('/api/health/native', asyncRoute(async (_req, res) => {
   const result = await nativeReadiness(process.env.COCKPIT_ANALYZER_IMAGE);
   res.set('Cache-Control', 'no-store');
   if (result.status === 'ready') return res.json({ status: result.status });
-  return res.status(503).json(result);
-});
-
-app.post('/api/analyze', jsonBody, ingest('cockpit-repo-', async (req, _res, signal, workspace, onExcluded) => {
-  const validation = validateGitHubUrl(req.body?.repoUrl);
-  if (!validation.valid) throw new IngestionError(400, validation.error);
-  const commit = await cloneRepository(validation.cleanUrl, await workspace(), { ...limits, signal, onExcluded });
-  return { kind: 'github', url: validation.cleanUrl.slice(0, -4), commit };
+  throw analyzerError(result.code, result.cause);
 }));
 
-app.post('/api/analyze-upload', ingest('cockpit-upload-', async (req, res, signal, workspace) => {
-  const maxRequestBytes = Math.min(Number.MAX_SAFE_INTEGER, limits.maxBytes + 64 * 1024);
-  if (Number(req.get('content-length')) > maxRequestBytes) {
-    throw new IngestionError(413, 'Uploaded request exceeds the maximum size limit.');
-  }
+app.post('/api/analyze', jsonBody, ingest('repo', async (req, _res, signal, workspace, onExcluded) => {
+  const url = validateGitHubUrl(req.body?.repoUrl);
+  const commit = await cloneRepository(url, await workspace(), { ...limits, signal, onExcluded });
+  return { kind: 'github', url: url.slice(0, -4), commit };
+}));
 
-  const uploadDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-bundle-'));
+function uploadTooLarge(measuredBytes, limitBytes) {
+  return new CockpitError('repository_too_large', { message: 'The upload exceeds the transport limit.',
+    details: { measuredBytes, limitBytes } });
+}
+
+app.post('/api/analyze-upload', ingest('upload', async (req, res, signal, workspace) => {
+  const maxRequestBytes = Math.min(Number.MAX_SAFE_INTEGER, limits.maxBytes + 64 * 1024);
+  const contentLength = Number(req.get('content-length'));
+  if (contentLength > maxRequestBytes) throw uploadTooLarge(contentLength, maxRequestBytes);
+
+  const uploadDir = await createWorkspace('bundle');
   try {
     signal.throwIfAborted();
     const receiveBundle = multer({
       storage: multer.diskStorage({ destination: (_req, _file, callback) => callback(null, uploadDir) }),
       limits: { fileSize: limits.maxBytes, files: 1, fields: 0, parts: 1 },
+      streamHandler(request, parser) {
+        let bytes = 0;
+        async function* count(input) {
+          for await (const chunk of input.iterator({ destroyOnReturn: false })) {
+            bytes += chunk.length;
+            if (bytes > maxRequestBytes) throw uploadTooLarge(bytes, maxRequestBytes);
+            yield chunk;
+          }
+        }
+        void pipelineAsync(count(request), parser, { signal }).catch(error => {
+          if (error instanceof CockpitError && !res.headersSent) res.set('Connection', 'close');
+        });
+      }
     }).single('bundle');
     const cancelUpload = () => req.destroy();
     await new Promise((resolve, reject) => {
@@ -213,41 +211,49 @@ app.post('/api/analyze-upload', ingest('cockpit-upload-', async (req, res, signa
       receiveBundle(req, res, error => {
         signal.removeEventListener('abort', cancelUpload);
         if (!error) resolve();
-        else if (error.code === 'LIMIT_FILE_SIZE') reject(new IngestionError(413, 'Uploaded zip exceeds the maximum size limit.'));
-        else reject(new IngestionError(400, 'Could not read the uploaded zip bundle.'));
+        else if (error instanceof multer.MulterError || error instanceof CockpitError || error.code) reject(error);
+        else reject(new CockpitError('invalid_request', { message: 'The ZIP upload could not be read.', cause: error }));
       });
     });
-    const uploadZipPath = req.file?.path;
     signal.throwIfAborted();
-    if (!uploadZipPath) throw new IngestionError(400, 'No zip file provided in request. Expected field "bundle".');
-
-    await extractZip(uploadZipPath, await workspace(), { ...limits, signal });
+    if (!req.file) throw new CockpitError('invalid_request', { message: 'Select a ZIP archive to analyze.' });
+    await extractZip(req.file.path, await workspace(), { ...limits, signal });
     return { kind: 'upload' };
   } finally {
-    await removeWorkspace(uploadDir);
+    await removeWorkspace(uploadDir).catch(error => console.error(`Cockpit request ${res.locals.requestId} upload cleanup failed.`, error));
   }
 }));
 
-app.use((error, _req, res, _next) => {
-  if (res.headersSent) return res.destroy();
-  if (error.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON request body.' });
-  if (error.type === 'entity.too.large') return res.status(413).json({ error: 'Request body exceeds the maximum size.' });
-  if (error.type === 'encoding.unsupported') return res.status(415).json({ error: 'Compressed JSON requests are unsupported.' });
-  return res.status(500).json({ error: 'Could not handle the request.' });
-});
+app.use('/api', (_req, _res, next) => next(new CockpitError('route_not_found')));
+app.use(handleError);
 
 async function startBackend() {
-  const port = Number(process.env.PORT || 4000);
+  const portValue = process.env.PORT || '4000';
+  const port = Number(portValue);
+  if (!/^\d+$/.test(portValue) || !Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error('PORT must be an integer between 0 and 65535.');
+  }
   const host = process.env.HOST || '127.0.0.1';
+  if (!isIP(host) && !/^(?=.{1,253}$)[a-z0-9]+(?:[.-][a-z0-9]+)*$/i.test(host)) {
+    throw new Error('HOST must be an IP address or hostname.');
+  }
   const requestTimeout = positiveLimit('REQUEST_TIMEOUT_MS', 60_000, 2 ** 31 - 1);
   positiveLimit('ANALYSIS_TIMEOUT_MS', 300_000, 2 ** 31 - 1);
+  validateAnalyzerConfig();
+  if (process.env.COCKPIT_ANALYZER_IMAGE) validateImage(process.env.COCKPIT_ANALYZER_IMAGE);
+  await reapWorkspaces().catch(error => console.error('Could not check for abandoned analysis workspaces.', error));
   const server = http.createServer({
     headersTimeout: Math.min(15_000, requestTimeout),
     requestTimeout,
-    connectionsCheckingInterval: 1000,
+    connectionsCheckingInterval: 1000
   }, app);
-  server.listen(port, host);
-  await once(server, 'listening');
+  try {
+    server.listen(port, host);
+    await once(server, 'listening');
+  } catch (cause) {
+    throw new Error(cause.code === 'EADDRINUSE' ? 'PORT is in use. Select a free port and restart Cockpit.'
+      : 'Cockpit could not listen. Check HOST and PORT.', { cause });
+  }
   const address = server.address();
   const displayHost = address.family === 'IPv6' ? `[${address.address}]` : address.address;
   console.log(`Cockpit backend listening on http://${displayHost}:${address.port}.`);
@@ -256,25 +262,60 @@ async function startBackend() {
     try {
       await removeExpiredAnalyzers();
     } catch (error) {
-      if (process.env.COCKPIT_ANALYZER_IMAGE) console.error('Could not check for expired analyzer containers.', error.code ?? error.name);
+      if (process.env.COCKPIT_ANALYZER_IMAGE) console.error('Could not check for expired analyzer containers.', error);
     }
     if (server.listening && process.env.COCKPIT_ANALYZER_IMAGE) {
       sweepTimer = setTimeout(sweepExpiredAnalyzers, 60_000).unref();
     }
   }
-  void sweepExpiredAnalyzers();
+  if (process.env.COCKPIT_ANALYZER_IMAGE) void sweepExpiredAnalyzers();
+
+  let exitCode = 0;
+  let stopping = false;
   function stop() {
+    if (stopping) return;
+    stopping = true;
+    const forcedExit = setTimeout(() => {
+      console.error('Cockpit shutdown exceeded the cleanup deadline.');
+      process.exit(exitCode || 1);
+    }, 15_000);
     shutdownController.abort();
-    for (const controller of analyses) controller.abort();
     server.close();
     server.closeAllConnections();
+    clearTimeout(sweepTimer);
+    for (const controller of analyses.keys()) controller.abort();
+    void Promise.allSettled(analyses.values()).then(async () => {
+      if (process.env.COCKPIT_ANALYZER_IMAGE) await removeOwnedAnalyzers();
+    }).catch(error => {
+      exitCode = 1;
+      console.error('Cockpit shutdown cleanup failed.', error);
+    }).finally(() => {
+      clearTimeout(forcedExit);
+      process.exitCode = exitCode;
+      if (exitCode) process.exit(exitCode);
+    });
   }
-  process.once('SIGINT', stop);
-  process.once('SIGTERM', stop);
+  function fatal(event, cause) {
+    exitCode = 1;
+    console.error(`Cockpit fatal ${event}.`, cause);
+    stop();
+  }
+  const rejection = cause => fatal('unhandled rejection', cause);
+  const exception = cause => fatal('uncaught exception', cause);
+  const serverError = cause => fatal('HTTP server error', cause);
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+  process.on('unhandledRejection', rejection);
+  process.on('uncaughtException', exception);
+  server.on('error', serverError);
   server.once('close', () => {
+    if (stopping) return;
     clearTimeout(sweepTimer);
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
+    process.off('unhandledRejection', rejection);
+    process.off('uncaughtException', exception);
+    server.off('error', serverError);
   });
   return server;
 }

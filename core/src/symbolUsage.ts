@@ -1,4 +1,6 @@
 import * as path from 'path';
+import { fileFailure } from './fileDiagnostics';
+import type { FileDiagnostic } from './types';
 import {
   Project,
   Node,
@@ -118,7 +120,8 @@ export function traceSymbolUsages(
   nodes: GraphNode[],
   edges: GraphEdge[],
   rootDir: string,
-  fileConfigs?: ReadonlyMap<string, TsConfigInfo>
+  fileConfigs?: ReadonlyMap<string, TsConfigInfo>,
+  fileDiagnostics: FileDiagnostic[] = []
 ): SymbolUsageItem[] {
   const projectFilesSet = new Set(nodes.map(n => path.resolve(n.path)));
 
@@ -171,7 +174,14 @@ export function traceSymbolUsages(
 
     const sourceFileA = project.getSourceFile(consumerNode.path);
     if (!sourceFileA) continue;
+    try {
+      traceFile(sourceFileA, consumerNode.path, dependencies);
+    } catch {
+      fileFailure(fileDiagnostics, fromFile, 'references', 'Some symbol references in this file could not be analyzed.');
+    }
+  }
 
+  function traceFile(sourceFileA: SourceFile, consumerPath: string, dependencies: GraphEdge[]) {
     project.forgetNodesCreatedInBlock(() => {
       const references = new Map<ts.Symbol, Node[]>();
       function indexReference(identifier: Node) {
@@ -197,7 +207,7 @@ export function traceSymbolUsages(
         }
         if (Node.isIdentifier(descendant)) indexReference(descendant);
       });
-      for (const edge of dependencies) traceDependency(edge, consumerNode.path, sourceFileA, references);
+      for (const edge of dependencies) traceDependency(edge, consumerPath, sourceFileA, references);
     });
   }
 

@@ -1,21 +1,28 @@
 const { isMainThread, parentPort, Worker, workerData } = require('node:worker_threads');
+const { CockpitError } = require('./errors');
 
 async function analyzeJavaScript(root, signal) {
   signal?.throwIfAborted();
-  const worker = new Worker(__filename, { workerData: root });
-  const abort = () => { void worker.terminate(); };
+  let worker;
+  let abort;
   try {
+    worker = new Worker(__filename, { workerData: root });
     const graph = await new Promise((resolve, reject) => {
       worker.once('message', resolve);
       worker.once('error', reject);
-      worker.once('exit', () => reject(signal?.reason ?? new Error('The JavaScript analyzer worker exited without a result.')));
+      worker.once('exit', code => reject(new Error(`The JavaScript analyzer worker exited with code ${code} without a result.`)));
+      abort = () => reject(signal.reason);
       signal?.addEventListener('abort', abort, { once: true });
+      if (signal?.aborted) abort();
     });
     signal?.throwIfAborted();
     return graph;
+  } catch (cause) {
+    signal?.throwIfAborted();
+    throw new CockpitError('analyzer_failed', { cause });
   } finally {
-    signal?.removeEventListener('abort', abort);
-    await worker.terminate();
+    if (abort) signal?.removeEventListener('abort', abort);
+    await worker?.terminate();
   }
 }
 

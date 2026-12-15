@@ -256,6 +256,9 @@ small { color: var(--muted); }
   .analysis-loading [aria-hidden] span { animation: none; }
 }
 .layout-status { position: absolute; top: 9px; left: 10px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--muted); font-size: 12px; pointer-events: none; }
+.analysis-error-details span { display: block; margin: 4px 0; }
+.ranked-layout-fallback { overflow: auto; height: 100%; padding: 12px; }
+.ranked-layout-fallback .overview-list { position: static; }
 .error-notice { display: flex; align-items: center; justify-content: space-between; gap: 9px; padding: 7px 12px; background: var(--surface); border-bottom: 1px solid var(--border); font-size: 13px; color: var(--red); }
 .error-notice.canceled { color: var(--muted); }
 .analysis-notice-actions { display: flex; gap: 5px; }
