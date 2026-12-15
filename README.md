@@ -1,5 +1,4 @@
 <div align="center">
-  <h1>Cockpit</h1>
   <p>
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/cockpit-dark.svg">
