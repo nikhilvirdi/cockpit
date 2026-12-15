@@ -37,33 +37,33 @@
 
 Cockpit turns source code into interactive dependency and call graphs. Point it at a public GitHub repository or a local folder to see what depends on what, why the relationship exists, and where to find the evidence in the source. When evidence is available, a connection points to the source location, such as an import, include, or call site.
 
-The static demo offers pre-analyzed example repositories and snapshot import, and analyzing a new repository is unavailable there.
+The static demo opens saved Cockpit snapshots. New repository analysis is unavailable there.
 
 Cockpit works across JavaScript, TypeScript, Python, Go, Java, C, and C++ in the same project. It starts with a directory-level map so large repositories stay readable, then lets you trace a path between two files, see which files or functions a change could affect, and save an analysis as a snapshot you can reopen without a server.
 
 Cockpit marks relationships the analyzers can establish as resolved and draws inferred relationships differently as heuristic. When analysis is incomplete, coverage shows how many files were verified and why others were skipped.
 
-<img src="docs/images/overview.jpg" width="800" alt="Cockpit directory overview of es-toolkit with the source folder expanded and weighted arrows between its modules">
+<img src="docs/images/overview.jpg" width="800" alt="Cockpit overview of Student Information System with dependency arrows between the API, components, context, pages, and routes">
 
-*The es-toolkit overview groups file dependencies into connections between directories.*
+*Cockpit groups the frontend's file dependencies into directory connections in the [Student Information System analysis](https://github.com/nikhilvirdi/Student-Information-System/tree/440b74df861f9c023b0d108983392cf313eb1e0a).*
 
 ## What you can explore
 
 **Path finder** traces a dependency route between two files or functions in the analyzed graph. Each hop shows how the relationship was established and opens its source evidence when available.
 
-<img src="docs/images/path-finder.jpg" width="800" alt="A two-hop path in ufo from index.ts through encoding.ts to punycode.ts, with both import hops listed">
+<img src="docs/images/path-finder.jpg" width="800" alt="A two-hop path from EnrollmentsPage.jsx through enrollments.js to axios.js, with both resolved imports listed">
 
-*The path finder shows how two resolved imports connect ufo's entry file to `punycode.ts`.*
+*Two resolved imports connect the enrollments page to the shared Axios client.*
 
 **Impact** follows incoming dependencies to show which files or functions could be affected by a change. It can show immediate dependents or follow the graph transitively.
 
-<img src="docs/images/impact.jpg" width="800" alt="The impact graph and sidebar list four direct dependents of query.ts in ufo">
+<img src="docs/images/impact.jpg" width="800" alt="The impact graph and sidebar list 12 direct dependents of the shared axios.js client">
 
-*The impact view identifies four direct dependents of `query.ts` in ufo.*
+*The impact view identifies 12 modules that depend directly on the shared Axios client.*
 
-<img src="docs/images/walkthrough.gif" width="800" alt="Animated walkthrough of Cockpit's directory overview, source evidence, path finder, impact view, and coverage panel">
+<img src="docs/images/walkthrough.gif" width="800" alt="Animated walkthrough of the Student Information System analysis in Cockpit">
 
-*The walkthrough moves from the directory overview to individual relationships and their evidence.*
+*The walkthrough moves from the directory overview to import evidence, dependency paths, impact, and coverage.*
 
 ## How it works
 
@@ -76,11 +76,11 @@ flowchart LR
     js --> normalized["Normalized graph, evidence and coverage"]
     native --> normalized
     normalized --> client["React and Cytoscape"]
-    snapshot["Saved snapshot or gallery example"] --> client
+    snapshot["Saved snapshot"] --> client
     client --> layout["ELK layout worker"]
 ```
 
-The browser filters local folders and sends a ZIP. Express validates the archive or acquires the requested Git revision. Core discovers supported files and normalizes analyzer results. The browser runs graph queries locally and uses Cytoscape for rendering. Importing a [snapshot](docs/snapshot-format.md) or opening a gallery example bypasses acquisition and analysis.
+The browser filters local folders and sends a ZIP. Express validates the archive or acquires the requested Git revision. Core discovers supported files and normalizes analyzer results. The browser runs graph queries locally and uses Cytoscape for rendering. Importing a [snapshot](docs/snapshot-format.md) bypasses acquisition and analysis.
 
 ### Edges and evidence
 
@@ -93,9 +93,9 @@ The browser filters local folders and sends a ZIP. Express validates the archive
 
 A `resolved` edge has a target established by the language analyzer. A `heuristic` edge uses evidence such as conventional module paths or root aliases. Unresolved and ambiguous sites appear in coverage or inspection details. Calls represent static relationships. Impact follows edges in reverse to find dependents.
 
-<img src="docs/images/evidence.jpg" width="800" alt="The dependency inspector shows a resolved import from url.ts to query.ts, including the source range and referenced declarations">
+<img src="docs/images/evidence.jpg" width="800" alt="The dependency inspector shows a resolved import from EnrollmentsPage.jsx to enrollments.js with source locations">
 
-*The evidence inspector links ufo's resolved import to the source and shows the symbols it references.*
+*The evidence inspector shows the source import that connects the enrollments page to its API module.*
 
 ### Languages and coverage
 
@@ -113,9 +113,9 @@ Structural analysis discovers files, declarations, and dependencies visible from
 | C++ | Experimental | Clang LibTooling for includes, declarations, and calls. |
 <!-- /cockpit-language-tiers -->
 
-<img src="docs/images/coverage.jpg" width="800" alt="The ItsDangerous coverage panel shows 15 Python files discovered and eight skipped for unresolved symbols">
+<img src="docs/images/coverage.jpg" width="800" alt="The JavaScript coverage panel shows verified files, configuration exclusions, and files with unresolved symbols">
 
-*The coverage panel shows which ItsDangerous files had unresolved symbols.*
+*The coverage panel distinguishes configuration exclusions from unresolved symbols in the Student Information System analysis.*
 
 ### Limits and isolation
 
@@ -164,7 +164,7 @@ Structural and semantic counts show files processed in each tier. Verified count
 | Guava `c4f943c` | Java, JavaScript | 3,209 | Java structural 3,207/3,207, semantic 31/3,207 | 6,107 / 0 | 0 / 0 | 112.83 s checkout | 153.4 MiB native | The Java structure survived. The deadline ended semantic analysis before any concrete call edge was recorded. |
 | curl `b7510ab`, without compile commands | C, C++, Python | 1,174 | Verified C 174/1,116, C++ 0/2, Python 0/56 | 1,818 / 0 | 0 / 0 | 99.11 s folder | | Fallback settings recovered includes and yielded no call edges. |
 | curl `b7510ab`, with compile commands | C, C++, Python | 1,175 | Verified C 304/1,117, C++ 0/2, Python 0/56 | 1,275 / 0 | 4,550 / 0 | 99.65 s folder | | One Linux build configuration yielded resolved calls. Other build options were outside this result. |
-| es-toolkit `b8fdd54`, library source | TypeScript | 567 | Verified 567/567 | 1,307 / 0 | 515 / 215 | 3.988 s gallery analysis | | The shipped example verified all files under `src`. Tests and tooling were outside its scope. |
+| es-toolkit `b8fdd54`, library source | TypeScript | 567 | Verified 567/567 | 1,307 / 0 | 515 / 215 | 3.988 s gallery analysis | | The snapshot verified all files under `src`. Tests and tooling were outside its scope. |
 | ASTRA-NET `43d7894` | TypeScript, JavaScript | 239 source and configuration inputs | 67 TS files analyzed, 0 JS files analyzed | Split unavailable | Split unavailable | | | GitHub returned HTTP 200 with 223 graph files, 520 file edges, and 1,963 call edges. |
 | Caddy `23ef0d1` | Go, JavaScript | 431 | Go structural 211/429, semantic 6/429, verified 6/429. JS verified 2/2 | 434 / 0 | 407 / 0 | 36.681 s gallery analysis | | The graph contained local relationships. Offline dependency gaps kept it out of the gallery. |
 | Apache Commons Lang `db55c3e` | Java | 668 | Structural 668/668, semantic 281/668, verified 255/668 | 754 / 282 | 0 / 3,548 | 50.479 s gallery analysis | | Structure completed. Semantic coverage and the single-node opening view fell below the gallery bar. |
@@ -214,4 +214,4 @@ The directory overview groups large results before drawing the graph. Search and
 
 ## License
 
-Cockpit is available under the [MIT license](LICENSE). Gallery snapshots retain their upstream attribution and license terms. [Third-party notices](THIRD_PARTY_NOTICES.md)
+Cockpit is available under the [MIT license](LICENSE). Previously distributed snapshots retain their upstream attribution and license terms. [Third-party notices](THIRD_PARTY_NOTICES.md)
