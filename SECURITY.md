@@ -1,9 +1,13 @@
 # Security
 
-Cockpit treats repositories, archives and snapshots as untrusted input. The backend listens on loopback by default. GitHub acquisition accepts public HTTPS repository URLs and uses an isolated Git configuration. JavaScript and TypeScript analysis runs in a Node.js worker. A worker shares the host process's privileges.
+Cockpit treats repositories, archives and snapshots as untrusted input. The backend listens on loopback by default. See [Limits and isolation](README.md#limits-and-isolation) for how local and native analysis run.
 
-Native analyzers run offline as an unprivileged user in a Linux container with a read-only root and source mount. The runtime bounds scratch space, output, memory, CPU, process count and execution time. Operators supply a trusted image by digest or local image ID. See [Limits and isolation](README.md#limits-and-isolation).
+## Supported versions
+
+Until the first tagged release, security fixes apply to the current revision on the main branch. After the first tagged release, fixes apply to the latest stable release. Older revisions and releases are unsupported.
 
 ## Report a vulnerability
 
-Use the repository's private vulnerability reporting feature when available. Include the affected version, the impact, and enough detail for the maintainer to reproduce the issue privately. Keep credentials, private source code and personal information out of the report.
+Use [GitHub private vulnerability reporting](https://github.com/nikhilvirdi/cockpit/security/advisories/new) when available, or email [nkvir2468@gmail.com](mailto:nkvir2468@gmail.com).
+
+Include the affected version or commit, the operating system and Cockpit configuration relevant to the issue, what happened, and the observed or potential impact. A minimal example and redacted logs help identify the issue. Keep credentials, private source code, and personal information out of the report.
