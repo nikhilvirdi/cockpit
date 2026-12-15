@@ -6,7 +6,7 @@ import SunIcon, { type SunIconHandle } from './icons/SunIcon';
 import MoonIcon, { type MoonIconHandle } from './icons/MoonIcon';
 import ExampleGallery from './ExampleGallery';
 import type { Example } from '../examples';
-import { demo, quickStart } from '../demo';
+import { demo } from '../demo';
 
 interface Props {
   theme: Theme;
@@ -67,8 +67,7 @@ export default function Sidebar({
       <div className="source-controls">
         <div className="source-body">
           {demo && <p className="demo-banner" role="note">
-            Run Cockpit locally to analyze your own repository.{' '}
-            <a href={quickStart} target="_blank" rel="noopener noreferrer">Quick start</a>
+            This static demo includes example analyses and snapshot import. New repository analysis is unavailable here.
           </p>}
           {!demo && <><div className="segmented" aria-label="Source type">
             <button type="button" aria-pressed={inputMode === 'github'} onClick={() => onInputMode('github')}>GitHub</button>

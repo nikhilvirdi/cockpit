@@ -274,7 +274,6 @@ small { color: var(--muted); }
   font-size: 0.8rem;
   line-height: 1.45;
 }
-.demo-banner a { color: inherit; text-underline-offset: 0.2em; }
 .overview-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .edge-legend { display: flex; align-items: center; gap: 7px; }
 .edge-legend span { width: 18px; border-top: 2px dotted currentColor; }

@@ -41,8 +41,9 @@ test('the demo works under a project subpath without an analysis backend', async
   });
   const url = origin + subpath + '/';
   await page.goto(url);
-  await page.getByRole('note').getByText('Run Cockpit locally to analyze your own repository.').waitFor();
-  assert.match(await page.getByRole('link', { name: 'Quick start' }).getAttribute('href'), /README\.md#quick-start-for-javascript-and-typescript$/);
+  const banner = page.getByRole('note');
+  await banner.getByText('This static demo includes example analyses and snapshot import. New repository analysis is unavailable here.').waitFor();
+  assert.equal(await banner.getByRole('link').count(), 0);
   assert.equal(await page.getByLabel('Repository URL').count(), 0);
   assert.equal(await page.getByLabel('Select a local project folder').count(), 0);
   assert.ok(await page.getByRole('img', { name: 'Cockpit' }).evaluate(img => img.decode().then(() => img.naturalWidth)));
