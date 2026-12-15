@@ -52,7 +52,8 @@ test('canceling Git terminates its subprocess tree before acquisition returns', 
     for (const pid of pids) {
       if (process.platform === 'linux') {
         const state = await fs.readFile(`/proc/${pid}/stat`, 'utf8').catch(error => {
-          if (error.code !== 'ENOENT') throw error;
+          // Linux may report ESRCH when the process exits after the file is opened.
+          if (error.code !== 'ENOENT' && error.code !== 'ESRCH') throw error;
         });
         // A terminated orphan can still be visible until init reaps it.
         if (state?.split(') ')[1]?.startsWith('Z ')) continue;
